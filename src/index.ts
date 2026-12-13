@@ -1,3 +1,5 @@
+import { ADMIN_HTML } from "./admin-ui.js";
+import { computeAnalytics } from "./analytics.js";
 import { verifyExportAuth } from "./auth.js";
 import {
   enforceIngestRateLimits,
@@ -238,6 +240,32 @@ async function handleExportNdjson(
   });
 }
 
+const ADMIN_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+async function handleAdminAnalytics(
+  request: Request,
+  url: URL,
+  env: Env,
+): Promise<Response> {
+  await requireExportAuth(request, env);
+  const analytics = await computeAnalytics(url, env);
+  return jsonResponse(analytics);
+}
+
+function handleAdminPage(method: string): Response {
+  const headers: Record<string, string> = {
+    ...SECURITY_HEADERS,
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": ADMIN_CSP,
+    "X-Frame-Options": "DENY",
+  };
+  if (method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(ADMIN_HTML, { status: 200, headers });
+}
+
 function methodNotAllowed(allowed: string[]): Response {
   return jsonResponse(
     {
@@ -301,6 +329,20 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         return methodNotAllowed(["POST", "OPTIONS"]);
       }
       return await handleIngest(request, env);
+    }
+
+    if (pathname === "/admin" || pathname === "/admin/") {
+      if (method !== "GET" && method !== "HEAD") {
+        return methodNotAllowed(["GET", "HEAD"]);
+      }
+      return handleAdminPage(method);
+    }
+
+    if (pathname === "/v1/admin/analytics") {
+      if (method !== "GET") {
+        return methodNotAllowed(["GET"]);
+      }
+      return await handleAdminAnalytics(request, url, env);
     }
 
     if (pathname === "/v1/export/events") {

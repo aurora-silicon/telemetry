@@ -589,4 +589,126 @@ describe("aurora-telemetry worker", () => {
       "installer",
     ]);
   });
+
+  it("serves admin UI shell without private data and computes auth-protected analytics", async () => {
+    const { env } = makeEnv();
+    const authHeader = {
+      Authorization: "Bearer test-export-token-0123456789abcdef",
+    };
+
+    // Admin HTML shell loads with strict CSP and contains zero telemetry data.
+    const pageRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/admin"),
+      env,
+    );
+    expect(pageRes.status).toBe(200);
+    expect(pageRes.headers.get("content-type")).toContain("text/html");
+    expect(pageRes.headers.get("x-frame-options")).toBe("DENY");
+    expect(pageRes.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const html = await pageRes.text();
+    expect(html).toContain("Aurora Telemetry");
+    expect(html).not.toContain("test-export-token");
+
+    // Analytics API requires auth and fails closed when unconfigured.
+    const unauth = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/admin/analytics"),
+      env,
+    );
+    expect(unauth.status).toBe(401);
+
+    const { env: unconfigured } = makeEnv({ EXPORT_TOKEN: undefined });
+    const disabled = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/admin/analytics"),
+      unconfigured,
+    );
+    expect(disabled.status).toBe(503);
+
+    // Ingest one of each domain event type.
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "gpubench",
+          schema_version: 1,
+          source: "gpubench/upload",
+          data: {
+            device: "m5-pro",
+            os: "linux",
+            api: "vulkan",
+            summary: { total: 82, ok: 70, skip: 12, fail: 0 },
+          },
+        }),
+      }),
+      env,
+    );
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "installer",
+          schema_version: 1,
+          data: { profile: "fedora-gnome", stage: "recovery_handoff" },
+        }),
+      }),
+      env,
+    );
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "device-qualification",
+          schema_version: 1,
+          source: "aurora-diag",
+          data: {
+            device: "j714s",
+            results: {
+              j714s: {
+                Boot: { state: "works", note: "Linux reached userspace." },
+                "Wi-Fi": { state: "partial", note: "Link up." },
+              },
+            },
+          },
+        }),
+      }),
+      env,
+    );
+
+    const res = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/admin/analytics?days=7", {
+        headers: authHeader,
+      }),
+      env,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      ok: boolean;
+      totals: { events: number; types: number };
+      daily: Array<{ total: number }>;
+      breakdowns: {
+        installer: { sampled: number; by_profile: Record<string, number> };
+        gpubench: { sampled: number; by_device: Record<string, number>; results: { ok: number; skip: number } };
+        device_qualification: { sampled: number; by_board: Record<string, number>; feature_states: Record<string, number> };
+      };
+      recent: Array<{ type: string; summary: string }>;
+    };
+
+    expect(body.ok).toBe(true);
+    expect(body.totals.events).toBe(3);
+    expect(body.totals.types).toBe(3);
+    expect(body.daily).toHaveLength(7);
+    expect(body.breakdowns.installer.sampled).toBe(1);
+    expect(body.breakdowns.installer.by_profile["fedora-gnome"]).toBe(1);
+    expect(body.breakdowns.gpubench.sampled).toBe(1);
+    expect(body.breakdowns.gpubench.by_device["m5-pro"]).toBe(1);
+    expect(body.breakdowns.gpubench.results.ok).toBe(70);
+    expect(body.breakdowns.gpubench.results.skip).toBe(12);
+    expect(body.breakdowns.device_qualification.sampled).toBe(1);
+    expect(body.breakdowns.device_qualification.by_board["j714s"]).toBe(1);
+    expect(body.breakdowns.device_qualification.feature_states["works"]).toBe(1);
+    expect(body.breakdowns.device_qualification.feature_states["partial"]).toBe(1);
+    expect(body.recent).toHaveLength(3);
+  });
 });

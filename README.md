@@ -169,6 +169,19 @@ Stored object shape:
 }
 ```
 
+## Admin Analytics Dashboard
+
+A private, zero-dependency admin analytics dashboard is served at:
+
+```text
+https://telemetry.aurorasilicon.org/admin
+```
+
+- The HTML shell contains no telemetry data and enforces a strict CSP (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
+- Sign in using the private Bearer export token (`EXPORT_TOKEN`); the token is held in `sessionStorage` for the current tab only and sent in the `Authorization` header (never in URLs).
+- Powered by `GET /v1/admin/analytics?type=<type>&days=<1..365>&sample=<0..40>` (protected by the same constant-time Bearer check, failing closed with `503` if `EXPORT_TOKEN` is unset).
+- Displays total/24h/7d event KPIs, daily stacked volume charts, event-type distribution, domain breakdowns (`gpubench`, `installer`, `device-qualification`), a filterable recent-event explorer with live JSON inspection, and one-click JSON/NDJSON download.
+
 ## Private Export to Local Disk
 
 All export endpoints are read-only and require `Authorization: Bearer <EXPORT_TOKEN>`:
