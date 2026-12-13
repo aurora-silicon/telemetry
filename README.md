@@ -2,7 +2,7 @@
 
 Minimal, privacy-preserving JSON telemetry collector for Aurora Silicon, deployed on Cloudflare Workers with private Cloudflare R2 storage at `https://telemetry.aurorasilicon.org`.
 
-Clients only submit data on explicit user opt-in (for example, submitting a `gpubench` score record or opting in during `aurora-installer`). Events are stored privately in R2 so maintainers can export them to local disk for offline analysis.
+Clients only submit data on explicit user opt-in (for example, submitting a `gpubench` score record, an `aurora-diag` device qualification report, or opting in during `aurora-installer`). Events are stored privately in R2 so maintainers can export them to local disk for offline analysis.
 
 ## Privacy & Design Guarantees
 
@@ -46,7 +46,7 @@ Ingests a single JSON telemetry event with a loose `data` schema.
 
 | Field | Required | Rules |
 | --- | --- | --- |
-| `type` | yes | Lowercase event category matching `^[a-z0-9][a-z0-9._-]{0,63}$` (e.g. `gpubench`, `installer`) |
+| `type` | yes | Lowercase event category matching `^[a-z0-9][a-z0-9._-]{0,63}$` (e.g. `gpubench`, `installer`, `device-qualification`) |
 | `data` | yes | Non-null JSON object with flexible/loose schema |
 | `schema_version` | no | Positive integer `1..1000` |
 | `source` | no | Producer tag matching `^[A-Za-z0-9._:/@-]{1,64}$` |
@@ -134,6 +134,18 @@ curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/events \
       "stage": "recovery_handoff"
     }
   }'
+```
+
+### Submit a `device-qualification` report from `aurora-diag`
+
+`aurora-diag device-report` emits a board qualification JSON report (without uploading automatically). Users who choose to share it can wrap and submit it explicitly:
+
+```sh
+aurora-diag device-report \
+  | jq -c '{type: "device-qualification", schema_version: 1, source: "aurora-diag", data: .}' \
+  | curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/events \
+      -H 'Content-Type: application/json' \
+      --data-binary @-
 ```
 
 ## Storage Layout (Private R2)
