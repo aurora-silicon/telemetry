@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+dist/
+.dev.vars
+.env
+*.local
+telemetry-dump/
+__pycache__/
+*.pyc

@@ -1,0 +1,592 @@
+import { describe, expect, it, vi } from "vitest";
+import { handleRequest } from "../src/index.js";
+import type { Env, RateLimitBinding } from "../src/types.js";
+
+async function gzipBytes(text: string): Promise<Uint8Array> {
+  const input = new TextEncoder().encode(text);
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(input);
+      controller.close();
+    },
+  }).pipeThrough(
+    new CompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>,
+  );
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    total += value.byteLength;
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+interface StoredObject {
+  body: Uint8Array;
+  uploaded: Date;
+  httpMetadata?: R2HTTPMetadata;
+  customMetadata?: Record<string, string>;
+}
+
+class MemoryR2Bucket {
+  readonly objects = new Map<string, StoredObject>();
+
+  async put(
+    key: string,
+    value: string | ArrayBuffer | ArrayBufferView | ReadableStream | Blob | null,
+    options?: R2PutOptions,
+  ): Promise<R2Object> {
+    let bytes: Uint8Array;
+    if (typeof value === "string") {
+      bytes = new TextEncoder().encode(value);
+    } else if (value instanceof Uint8Array) {
+      bytes = value;
+    } else if (value instanceof ArrayBuffer) {
+      bytes = new Uint8Array(value);
+    } else {
+      throw new Error("Unsupported test put value");
+    }
+    const uploaded = new Date();
+    this.objects.set(key, {
+      body: bytes,
+      uploaded,
+      httpMetadata: options?.httpMetadata as R2HTTPMetadata | undefined,
+      customMetadata: options?.customMetadata,
+    });
+    return {
+      key,
+      size: bytes.byteLength,
+      uploaded,
+    } as unknown as R2Object;
+  }
+
+  async get(key: string): Promise<R2ObjectBody | null> {
+    const entry = this.objects.get(key);
+    if (!entry) {
+      return null;
+    }
+    const bytes = entry.body;
+    return {
+      key,
+      size: bytes.byteLength,
+      uploaded: entry.uploaded,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      }),
+      async text() {
+        return new TextDecoder().decode(bytes);
+      },
+      async json<T>() {
+        return JSON.parse(new TextDecoder().decode(bytes)) as T;
+      },
+    } as unknown as R2ObjectBody;
+  }
+
+  async list(options?: R2ListOptions): Promise<R2Objects> {
+    const prefix = options?.prefix ?? "";
+    const limit = options?.limit ?? 1000;
+    const startAfter = options?.cursor ? Number.parseInt(options.cursor, 10) : 0;
+
+    const matched = [...this.objects.entries()]
+      .filter(([key]) => key.startsWith(prefix))
+      .sort(([a], [b]) => a.localeCompare(b));
+
+    const slice = matched.slice(startAfter, startAfter + limit);
+    const truncated = startAfter + limit < matched.length;
+    return {
+      objects: slice.map(([key, entry]) => ({
+        key,
+        size: entry.body.byteLength,
+        uploaded: entry.uploaded,
+      })) as unknown as R2Object[],
+      truncated,
+      cursor: truncated ? String(startAfter + limit) : undefined,
+      delimitedPrefixes: [],
+    } as R2Objects;
+  }
+}
+
+class MemoryRateLimiter implements RateLimitBinding {
+  readonly counts = new Map<string, number>();
+  readonly seenKeys: string[] = [];
+
+  constructor(private readonly maxPerKey: number) {}
+
+  async limit(options: { key: string }): Promise<{ success: boolean }> {
+    this.seenKeys.push(options.key);
+    const count = (this.counts.get(options.key) ?? 0) + 1;
+    this.counts.set(options.key, count);
+    return { success: count <= this.maxPerKey };
+  }
+}
+
+function makeEnv(overrides: Partial<Env> = {}): {
+  env: Env;
+  bucket: MemoryR2Bucket;
+  clientLimiter: MemoryRateLimiter;
+  locationLimiter: MemoryRateLimiter;
+} {
+  const bucket = new MemoryR2Bucket();
+  const clientLimiter = new MemoryRateLimiter(30);
+  const locationLimiter = new MemoryRateLimiter(600);
+  const env: Env = {
+    TELEMETRY_BUCKET: bucket as unknown as R2Bucket,
+    CLIENT_RATE_LIMIT: clientLimiter,
+    LOCATION_BURST_LIMIT: locationLimiter,
+    EXPORT_TOKEN: "test-export-token-0123456789abcdef",
+    RATE_LIMIT_SALT: "test-salt-value-0123456789",
+    ...overrides,
+  };
+  return { env, bucket, clientLimiter, locationLimiter };
+}
+
+describe("aurora-telemetry worker", () => {
+  it("serves health and service metadata without exposing stored data", async () => {
+    const { env } = makeEnv();
+
+    const healthRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/health"),
+      env,
+    );
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get("cache-control")).toBe("no-store");
+    expect(healthRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await healthRes.json()).toEqual({
+      ok: true,
+      service: "aurora-telemetry",
+    });
+
+    const rootRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/"),
+      env,
+    );
+    expect(rootRes.status).toBe(200);
+    const rootJson = (await rootRes.json()) as Record<string, unknown>;
+    expect(rootJson["ok"]).toBe(true);
+    expect(rootJson["service"]).toBe("aurora-telemetry");
+  });
+
+  it("ingests gpubench and installer events and stores zero client metadata", async () => {
+    const { env, bucket, clientLimiter } = makeEnv();
+    const logSpy = vi.spyOn(console, "log");
+    const infoSpy = vi.spyOn(console, "info");
+    const warnSpy = vi.spyOn(console, "warn");
+    const errSpy = vi.spyOn(console, "error");
+
+    const rawIp = "203.0.113.42";
+    const gpubenchBody = {
+      type: "gpubench",
+      schema_version: 1,
+      source: "gpubench/cli",
+      data: {
+        device: "m5-pro",
+        os: "linux",
+        api: "vulkan",
+        scores: {
+          "core-a.submit": 48210.5,
+          "rt.scene.bvh": 124.9,
+        },
+        results: [
+          { test: "compute.noop", median_us: 12.4, status: "ok" },
+        ],
+      },
+    };
+
+    const res = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "CF-Connecting-IP": rawIp,
+          "User-Agent": "curl/8.10.0-secret-ua",
+          "CF-Ray": "8abcdef123456789-EWR",
+          "X-Forwarded-For": rawIp,
+          Cookie: "session=secret",
+        },
+        body: JSON.stringify(gpubenchBody),
+      }),
+      env,
+    );
+
+    expect(res.status).toBe(201);
+    const reply = (await res.json()) as Record<string, unknown>;
+    expect(reply["ok"]).toBe(true);
+    expect(reply["type"]).toBe("gpubench");
+    expect(typeof reply["id"]).toBe("string");
+    expect(typeof reply["received_at"]).toBe("string");
+
+    // Rate-limit key must never contain raw IP.
+    expect(clientLimiter.seenKeys.length).toBe(1);
+    expect(clientLimiter.seenKeys[0]).not.toContain(rawIp);
+
+    // No application logs emitted.
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(infoSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+    expect(errSpy).not.toHaveBeenCalled();
+
+    // Verify stored R2 object contains only event envelope + data.
+    expect(bucket.objects.size).toBe(1);
+    const firstEntry = [...bucket.objects.entries()][0];
+    expect(firstEntry).toBeDefined();
+    const [storedKey, storedObj] = firstEntry!;
+    expect(storedKey).toMatch(/^events\/gpubench\/\d{4}-\d{2}-\d{2}\/.+\.json$/);
+    expect(storedObj.customMetadata).toBeUndefined();
+
+    const storedText = new TextDecoder().decode(storedObj.body);
+    expect(storedText).not.toContain(rawIp);
+    expect(storedText).not.toContain("secret-ua");
+    expect(storedText).not.toContain("8abcdef123456789");
+    expect(storedText).not.toContain("session=secret");
+
+    const parsedStored = JSON.parse(storedText) as Record<string, unknown>;
+    expect(Object.keys(parsedStored).sort()).toEqual([
+      "data",
+      "id",
+      "received_at",
+      "schema_version",
+      "source",
+      "type",
+    ]);
+    expect(parsedStored["data"]).toEqual(gpubenchBody.data);
+
+    // Installer opt-in payload matching aurora-installer contract.
+    const installerRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "installer",
+          schema_version: 1,
+          data: {
+            profile: "fedora-gnome",
+            stage: "recovery_handoff",
+          },
+        }),
+      }),
+      env,
+    );
+    expect(installerRes.status).toBe(201);
+    expect(bucket.objects.size).toBe(2);
+  });
+
+  it("accepts gzip-compressed payloads and blocks gzip bombs", async () => {
+    const { env, bucket } = makeEnv({ MAX_BODY_BYTES: "4096" });
+
+    const validPayload = JSON.stringify({
+      type: "gpubench",
+      data: { compressed: true, score: 99.5 },
+    });
+    const compressed = await gzipBytes(validPayload);
+
+    const okRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Encoding": "gzip",
+        },
+        body: compressed,
+      }),
+      env,
+    );
+    expect(okRes.status).toBe(201);
+    expect(bucket.objects.size).toBe(1);
+
+    // Gzip bomb: compresses to tiny size, expands past MAX_BODY_BYTES (4096).
+    const hugeJson = JSON.stringify({
+      type: "gpubench",
+      data: { blob: "A".repeat(20_000) },
+    });
+    const bomb = await gzipBytes(hugeJson);
+    expect(bomb.byteLength).toBeLessThan(1024);
+
+    const bombRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Encoding": "gzip",
+        },
+        body: bomb,
+      }),
+      env,
+    );
+    expect(bombRes.status).toBe(413);
+    expect(bucket.objects.size).toBe(1);
+  });
+
+  it("enforces content-type, payload bounds, nesting depth, and schema rules", async () => {
+    const { env } = makeEnv({ MAX_BODY_BYTES: "2048" });
+
+    // Wrong Content-Type
+    const wrongCt = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: '{"type":"gpubench","data":{}}',
+      }),
+      env,
+    );
+    expect(wrongCt.status).toBe(415);
+
+    // Oversized body
+    const tooLarge = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "gpubench", data: { pad: "x".repeat(3000) } }),
+      }),
+      env,
+    );
+    expect(tooLarge.status).toBe(413);
+
+    // Invalid event type (path traversal attempt)
+    const badType = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "../etc/passwd", data: {} }),
+      }),
+      env,
+    );
+    expect(badType.status).toBe(400);
+
+    // Unknown top-level field
+    const unknownKey = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "gpubench", payload: {}, data: {} }),
+      }),
+      env,
+    );
+    expect(unknownKey.status).toBe(400);
+
+    // Non-object data
+    const arrayData = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "gpubench", data: [1, 2, 3] }),
+      }),
+      env,
+    );
+    expect(arrayData.status).toBe(400);
+
+    // Excessive nesting depth (>32)
+    let nested: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 35; i += 1) {
+      nested = { child: nested };
+    }
+    const tooDeep = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "gpubench", data: nested }),
+      }),
+      env,
+    );
+    expect(tooDeep.status).toBe(400);
+    const tooDeepBody = (await tooDeep.json()) as Record<string, unknown>;
+    expect(tooDeepBody["error"]).toBe("max_depth_exceeded");
+
+    // Wrong method on /v1/events
+    const wrongMethod = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "GET",
+      }),
+      env,
+    );
+    expect(wrongMethod.status).toBe(405);
+
+    // Invalid UTF-8 bytes
+    const badUtf8 = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: new Uint8Array([0xff, 0xfe, 0xfd]),
+      }),
+      env,
+    );
+    expect(badUtf8.status).toBe(400);
+    expect(((await badUtf8.json()) as Record<string, unknown>)["error"]).toBe(
+      "invalid_utf8",
+    );
+
+    // OPTIONS on /v1/events
+    const optionsRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "OPTIONS",
+      }),
+      env,
+    );
+    expect(optionsRes.status).toBe(204);
+    expect(optionsRes.headers.get("allow")).toBe("POST, OPTIONS");
+
+    // Exceeds MAX_JSON_VALUES (50,000)
+    const { env: bigEnv } = makeEnv({ MAX_BODY_BYTES: "2097152" });
+    const tooManyValues = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "gpubench",
+          data: { arr: new Array(50_005).fill(0) },
+        }),
+      }),
+      bigEnv,
+    );
+    expect(tooManyValues.status).toBe(400);
+    expect(
+      ((await tooManyValues.json()) as Record<string, unknown>)["error"],
+    ).toBe("max_values_exceeded");
+  });
+
+  it("enforces per-client and per-location burst rate limits", async () => {
+    const clientLimiter = new MemoryRateLimiter(2);
+    const { env } = makeEnv({ CLIENT_RATE_LIMIT: clientLimiter });
+
+    const req = () =>
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.10",
+        },
+        body: JSON.stringify({ type: "gpubench", data: { ok: true } }),
+      });
+
+    expect((await handleRequest(req(), env)).status).toBe(201);
+    expect((await handleRequest(req(), env)).status).toBe(201);
+    const limited = await handleRequest(req(), env);
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("60");
+  });
+
+  it("protects private export endpoints and supports listing, object fetch, and NDJSON", async () => {
+    const { env } = makeEnv();
+    const authHeader = {
+      Authorization: "Bearer test-export-token-0123456789abcdef",
+    };
+
+    // Fail closed when EXPORT_TOKEN is unset
+    const { env: unconfiguredEnv } = makeEnv({ EXPORT_TOKEN: undefined });
+    const disabled = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/export/events"),
+      unconfiguredEnv,
+    );
+    expect(disabled.status).toBe(503);
+
+    // Reject missing or wrong Bearer token
+    const missingAuth = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/export/events"),
+      env,
+    );
+    expect(missingAuth.status).toBe(401);
+
+    const wrongAuth = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/export/events", {
+        headers: { Authorization: "Bearer wrong-token-0123456789abcdef" },
+      }),
+      env,
+    );
+    expect(wrongAuth.status).toBe(401);
+
+    // Ingest two events of different types
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "gpubench", data: { score: 1 } }),
+      }),
+      env,
+    );
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "installer", data: { step: "done" } }),
+      }),
+      env,
+    );
+
+    // List filtered by type
+    const listRes = await handleRequest(
+      new Request(
+        "https://telemetry.aurorasilicon.org/v1/export/events?type=gpubench",
+        { headers: authHeader },
+      ),
+      env,
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as {
+      ok: boolean;
+      events: Array<{ key: string }>;
+    };
+    expect(listBody.ok).toBe(true);
+    expect(listBody.events).toHaveLength(1);
+    const key = listBody.events[0]!.key;
+
+    // Fetch single object
+    const objRes = await handleRequest(
+      new Request(
+        `https://telemetry.aurorasilicon.org/v1/export/object?key=${encodeURIComponent(key)}`,
+        { headers: authHeader },
+      ),
+      env,
+    );
+    expect(objRes.status).toBe(200);
+    const objBody = (await objRes.json()) as { type: string; data: { score: number } };
+    expect(objBody.type).toBe("gpubench");
+    expect(objBody.data.score).toBe(1);
+
+    // Reject invalid/traversal object key
+    const traversal = await handleRequest(
+      new Request(
+        "https://telemetry.aurorasilicon.org/v1/export/object?key=events/gpubench/2026-12-13/../../secret.json",
+        { headers: authHeader },
+      ),
+      env,
+    );
+    expect(traversal.status).toBe(400);
+
+    // Reject impossible calendar date
+    const badDate = await handleRequest(
+      new Request(
+        "https://telemetry.aurorasilicon.org/v1/export/events?type=gpubench&date=2026-02-31",
+        { headers: authHeader },
+      ),
+      env,
+    );
+    expect(badDate.status).toBe(400);
+
+    // Export all as NDJSON
+    const ndjsonRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/export/ndjson", {
+        headers: authHeader,
+      }),
+      env,
+    );
+    expect(ndjsonRes.status).toBe(200);
+    expect(ndjsonRes.headers.get("content-type")).toContain("application/x-ndjson");
+    const lines = (await ndjsonRes.text()).trim().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines.map((line) => (JSON.parse(line) as { type: string }).type).sort()).toEqual([
+      "gpubench",
+      "installer",
+    ]);
+  });
+});

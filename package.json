@@ -1,0 +1,22 @@
+{
+  "name": "aurora-telemetry",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Minimal, privacy-preserving JSON telemetry collector for Aurora Silicon (Cloudflare Workers + private R2)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:python": "python3 -m unittest discover -s test -p '*_test.py'",
+    "check": "npm run typecheck && npm test && npm run test:python",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260405.0",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  }
+}
