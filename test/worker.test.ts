@@ -711,4 +711,141 @@ describe("aurora-telemetry worker", () => {
     expect(body.breakdowns.device_qualification.feature_states["partial"]).toBe(1);
     expect(body.recent).toHaveLength(3);
   });
+
+  it("serves public transparency page, aggregated public stats, and crowdsourced gpubench feed", async () => {
+    const { env } = makeEnv();
+
+    // Browser Accept: text/html on / returns the public transparency page.
+    const htmlRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/", {
+        headers: { Accept: "text/html,application/xhtml+xml" },
+      }),
+      env,
+    );
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("content-type")).toContain("text/html");
+    expect(htmlRes.headers.get("vary")).toBe("Accept");
+    expect(await htmlRes.text()).toContain("Aurora Silicon Telemetry");
+
+    // Ingest one of each type (including a detailed gpubench row).
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "gpubench",
+          schema_version: 1,
+          source: "gpubench/upload",
+          data: {
+            device: "m5-pro",
+            os: "linux",
+            api: "vulkan",
+            meta: {
+              kernel: "7.3.0-aurora",
+              mesa_sha: "abc1234",
+              gpu: { name: "Apple M5 Pro" },
+            },
+            summary: { total: 2, ok: 1, skip: 1, fail: 0 },
+            results: [
+              {
+                test: "submit.empty",
+                status: "ok",
+                primary: "us_per_submit",
+                metrics: {
+                  us_per_submit: { unit: "us", better: "lower", median: 11.5 },
+                },
+              },
+              { test: "rt.pipe", status: "skip" },
+            ],
+          },
+        }),
+      }),
+      env,
+    );
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "installer",
+          schema_version: 1,
+          data: { profile: "fedora-gnome", stage: "recovery_handoff" },
+        }),
+      }),
+      env,
+    );
+    await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "device-qualification",
+          schema_version: 1,
+          source: "aurora-diag",
+          data: {
+            device: "j700",
+            software: { kernel: { release: "7.3.0-58.fc44.aurora.aarch64" } },
+            results: {
+              j700: {
+                Boot: { state: "works" },
+                "Wi-Fi": { state: "works" },
+              },
+            },
+          },
+        }),
+      }),
+      env,
+    );
+
+    // Public stats exposes aggregates only (no R2 keys, no event IDs).
+    const statsRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/public/stats"),
+      env,
+    );
+    expect(statsRes.status).toBe(200);
+    expect(statsRes.headers.get("access-control-allow-origin")).toBe("*");
+    const statsText = await statsRes.text();
+    expect(statsText).not.toContain("events/gpubench/");
+    const stats = JSON.parse(statsText) as {
+      ok: boolean;
+      totals: { events: number };
+      device_qualification: { boards: Array<{ board: string; works: number; latest_kernel: string }> };
+      installer: { by_profile: Record<string, number> };
+    };
+    expect(stats.ok).toBe(true);
+    expect(stats.totals.events).toBe(3);
+    expect(stats.installer.by_profile["fedora-gnome"]).toBe(1);
+    expect(stats.device_qualification.boards[0]).toMatchObject({
+      board: "j700",
+      works: 2,
+      latest_kernel: "7.3.0-58.fc44.aurora.aarch64",
+    });
+
+    // Public gpubench feed exposes sanitized device/os/api groups and median highlights.
+    const gpuRes = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/public/gpubench"),
+      env,
+    );
+    expect(gpuRes.status).toBe(200);
+    expect(gpuRes.headers.get("access-control-allow-origin")).toBe("*");
+    const gpuFeed = (await gpuRes.json()) as {
+      ok: boolean;
+      totals: { submissions: number; ok_rows: number };
+      groups: Array<{
+        device: string;
+        api: string;
+        highlights: Array<{ test: string; median: number }>;
+      }>;
+      recent_runs: Array<{ device: string; mesa_sha: string }>;
+    };
+    expect(gpuFeed.ok).toBe(true);
+    expect(gpuFeed.totals.submissions).toBe(1);
+    expect(gpuFeed.totals.ok_rows).toBe(1);
+    expect(gpuFeed.groups[0]?.device).toBe("m5-pro");
+    expect(gpuFeed.groups[0]?.highlights[0]).toMatchObject({
+      test: "submit.empty",
+      median: 11.5,
+    });
+    expect(gpuFeed.recent_runs[0]?.mesa_sha).toBe("abc1234");
+  });
 });

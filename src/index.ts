@@ -1,6 +1,8 @@
 import { ADMIN_HTML } from "./admin-ui.js";
 import { computeAnalytics } from "./analytics.js";
 import { verifyExportAuth } from "./auth.js";
+import { computePublicGpubench, computePublicStats } from "./public-stats.js";
+import { PUBLIC_HTML } from "./public-ui.js";
 import {
   enforceIngestRateLimits,
   recordFailedExportAuth,
@@ -240,6 +242,55 @@ async function handleExportNdjson(
   });
 }
 
+const PUBLIC_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const PUBLIC_CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+  "Cache-Control": "public, max-age=60",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+};
+
+function handlePublicPage(method: string): Response {
+  const headers: Record<string, string> = {
+    "Cache-Control": "public, max-age=60",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": PUBLIC_CSP,
+    "X-Frame-Options": "DENY",
+    Vary: "Accept",
+  };
+  if (method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  return new Response(PUBLIC_HTML, { status: 200, headers });
+}
+
+async function handlePublicStats(url: URL, env: Env): Promise<Response> {
+  const stats = await computePublicStats(url, env);
+  return new Response(`${JSON.stringify(stats)}\n`, {
+    status: 200,
+    headers: {
+      ...PUBLIC_CORS_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+async function handlePublicGpubench(url: URL, env: Env): Promise<Response> {
+  const feed = await computePublicGpubench(url, env);
+  return new Response(`${JSON.stringify(feed)}\n`, {
+    status: 200,
+    headers: {
+      ...PUBLIC_CORS_HEADERS,
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
 const ADMIN_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -297,22 +348,57 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       if (method !== "GET" && method !== "HEAD") {
         return methodNotAllowed(["GET", "HEAD"]);
       }
+      const accept = request.headers.get("accept") ?? "";
+      if (accept.includes("text/html")) {
+        return handlePublicPage(method);
+      }
       return method === "HEAD"
-        ? new Response(null, { status: 200, headers: SECURITY_HEADERS })
-        : jsonResponse({
-            ok: true,
-            service: SERVICE_NAME,
-            repository: REPO_URL,
-            endpoints: {
-              health: "GET /health",
-              ingest: "POST /v1/events",
+        ? new Response(null, { status: 200, headers: { ...SECURITY_HEADERS, Vary: "Accept" } })
+        : jsonResponse(
+            {
+              ok: true,
+              service: SERVICE_NAME,
+              repository: REPO_URL,
+              endpoints: {
+                health: "GET /health",
+                ingest: "POST /v1/events",
+                public_stats: "GET /v1/public/stats",
+                public_gpubench: "GET /v1/public/gpubench",
+                admin: "GET /admin",
+              },
+              limits: {
+                max_body_bytes: resolveMaxBodyBytes(env.MAX_BODY_BYTES ?? String(DEFAULT_MAX_BODY_BYTES)),
+                max_json_depth: MAX_JSON_DEPTH,
+                max_json_values: MAX_JSON_VALUES,
+              },
             },
-            limits: {
-              max_body_bytes: resolveMaxBodyBytes(env.MAX_BODY_BYTES ?? String(DEFAULT_MAX_BODY_BYTES)),
-              max_json_depth: MAX_JSON_DEPTH,
-              max_json_values: MAX_JSON_VALUES,
-            },
-          });
+            200,
+            { Vary: "Accept" },
+          );
+    }
+
+    if (pathname === "/v1/public/stats") {
+      if (method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: PUBLIC_CORS_HEADERS });
+      }
+      if (method !== "GET" && method !== "HEAD") {
+        return methodNotAllowed(["GET", "HEAD", "OPTIONS"]);
+      }
+      return method === "HEAD"
+        ? new Response(null, { status: 200, headers: PUBLIC_CORS_HEADERS })
+        : await handlePublicStats(url, env);
+    }
+
+    if (pathname === "/v1/public/gpubench") {
+      if (method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: PUBLIC_CORS_HEADERS });
+      }
+      if (method !== "GET" && method !== "HEAD") {
+        return methodNotAllowed(["GET", "HEAD", "OPTIONS"]);
+      }
+      return method === "HEAD"
+        ? new Response(null, { status: 200, headers: PUBLIC_CORS_HEADERS })
+        : await handlePublicGpubench(url, env);
     }
 
     if (pathname === "/v1/events") {
