@@ -364,7 +364,7 @@ export async function computePublicGpubench(
         fail,
       });
 
-      const groupKey = `${device}|${os}|${api}`;
+      const groupKey = JSON.stringify([device, os, api]);
       let acc = groups.get(groupKey);
       if (!acc) {
         acc = {
@@ -405,7 +405,7 @@ export async function computePublicGpubench(
         if (typeof med !== "number" || !Number.isFinite(med)) continue;
         const unit = shortStr(mObj?.["unit"], 24) ?? "";
         const better = shortStr(mObj?.["better"], 12) ?? "lower";
-        const mKey = `${testName}:${primaryName}`;
+        const mKey = JSON.stringify([testName, primaryName, unit, better]);
         let entry = acc.metrics.get(mKey);
         if (!entry) {
           if (acc.metrics.size >= 16) continue;

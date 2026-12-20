@@ -849,6 +849,46 @@ describe("aurora-telemetry worker", () => {
     expect(gpuFeed.recent_runs[0]?.mesa_sha).toBe("abc1234");
   });
 
+  it("keeps incompatible gpubench measurements out of the same median", async () => {
+    const { env, bucket } = makeEnv();
+    const row = (test: string, primary: string, median: number, unit: string, better = "lower") => ({
+      test, primary, status: "ok", metrics: { [primary]: { median, unit, better } },
+    });
+    const results = [
+      row("draw:small", "time", 2, "ms"),
+      row("draw:small", "time", 2000, "us"),
+      row("draw:small", "time", 7, "ms", "higher"),
+      row("draw", "small:time", 9, "ms"),
+    ];
+    const prefix = "events/gpubench/2026-12-13/";
+    for (const [name, device, os, rows] of [
+      ["a", "gpu|pro", "linux", results],
+      ["b", "gpu|pro", "linux", [row("draw:small", "time", 4, "ms")]],
+      ["c", "gpu", "pro|linux", [row("draw:small", "time", 12, "ms")]],
+    ] as const) {
+      await bucket.put(prefix + name + ".json", JSON.stringify({ data: { device, os, results: rows } }));
+    }
+
+    const res = await handleRequest(
+      new Request("https://telemetry.aurorasilicon.org/v1/public/gpubench"),
+      env,
+    );
+    expect(await res.json()).toMatchObject({
+      groups: [
+        {
+          device: "gpu|pro", os: "linux", submissions: 2,
+          highlights: [
+            { test: "draw:small", metric: "time", unit: "ms", better: "lower", median: 3, samples: 2 },
+            { unit: "us", median: 2000, samples: 1 },
+            { better: "higher", median: 7, samples: 1 },
+            { test: "draw", metric: "small:time", median: 9, samples: 1 },
+          ],
+        },
+        { device: "gpu", os: "pro|linux", submissions: 1, highlights: [{ median: 12, samples: 1 }] },
+      ],
+    });
+  });
+
   it("selects the newest gpubench uploads across R2 pages before fetching bodies", async () => {
     const { env, bucket } = makeEnv();
     const prefix = "events/gpubench/2026-12-13/";
