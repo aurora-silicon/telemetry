@@ -6,11 +6,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 DEFAULT_URL = "https://telemetry.aurorasilicon.org"
 DEFAULT_TOKEN_ENV = "AURORA_TELEMETRY_EXPORT_TOKEN"
@@ -86,6 +86,13 @@ def write_private_file_atomic(dest: Path, data: bytes) -> None:
             tmp_path.unlink()
 
 
+def next_cursor(value: object, seen: set[str]) -> str:
+    if not isinstance(value, str) or not value or value in seen:
+        raise SystemExit("error: missing or repeated export cursor")
+    seen.add(value)
+    return value
+
+
 def sync_directory(
     base_url: str,
     token: str,
@@ -97,6 +104,7 @@ def sync_directory(
 ) -> dict[str, int]:
     ensure_private_dir(out_dir)
     cursor: str | None = None
+    seen: set[str] = set()
     downloaded = 0
     skipped = 0
     total = 0
@@ -114,19 +122,23 @@ def sync_directory(
         body, _ = http_get(list_url, token, timeout)
         page = json.loads(body.decode("utf-8"))
 
-        for entry in page.get("events", []):
+        if not isinstance(page.get("events"), list) or not isinstance(page.get("truncated"), bool):
+            raise SystemExit("error: invalid export listing")
+        for entry in page["events"]:
             key = entry["key"]
             expected_size = entry.get("size")
+            if type(expected_size) is not int or expected_size < 0:
+                raise SystemExit("error: invalid object size in export listing")
             total += 1
             dest = safe_dest_path(out_dir, key)
-            if dest.exists() and (
-                expected_size is None or dest.stat().st_size == expected_size
-            ):
+            if dest.exists() and dest.stat().st_size == expected_size:
                 skipped += 1
                 continue
 
             obj_url = f"{base_url}/v1/export/object?{urllib.parse.urlencode({'key': key})}"
             obj_bytes, _ = http_get(obj_url, token, timeout)
+            if len(obj_bytes) != expected_size:
+                raise SystemExit("error: downloaded object size differs from export listing")
             # Ensure intermediate directories created under out_dir stay 0700.
             rel_parents = dest.relative_to(out_dir.resolve()).parents
             for parent in reversed(list(rel_parents)[:-1]):
@@ -134,11 +146,9 @@ def sync_directory(
             write_private_file_atomic(dest, obj_bytes)
             downloaded += 1
 
-        if not page.get("truncated"):
+        if not page["truncated"]:
             break
-        cursor = page.get("cursor")
-        if not cursor:
-            break
+        cursor = next_cursor(page.get("cursor"), seen)
 
     return {"downloaded": downloaded, "skipped": skipped, "total": total}
 
@@ -155,6 +165,7 @@ def export_ndjson(
     ensure_parent_dir(out_file.parent)
     tmp_path = out_file.with_name(f".{out_file.name}.tmp.{os.getpid()}")
     cursor: str | None = None
+    seen: set[str] = set()
     lines = 0
 
     try:
@@ -171,12 +182,15 @@ def export_ndjson(
 
                 url = f"{base_url}/v1/export/ndjson?{urllib.parse.urlencode(params)}"
                 body, headers = http_get(url, token, timeout)
-                if body:
-                    fh.write(body)
-                    lines += body.count(b"\n")
-                cursor = headers.get("x-next-cursor")
-                if not cursor:
+                count = body.count(b"\n")
+                expected = headers.get("x-event-count")
+                if expected != str(count) or (body and not body.endswith(b"\n")):
+                    raise SystemExit("error: incomplete NDJSON export page")
+                fh.write(body)
+                lines += count
+                if "x-next-cursor" not in headers:
                     break
+                cursor = next_cursor(headers["x-next-cursor"], seen)
         os.chmod(tmp_path, 0o600)
         os.replace(tmp_path, out_file)
     finally:

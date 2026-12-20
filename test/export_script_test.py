@@ -1,7 +1,5 @@
 import http.server
 import json
-import os
-from pathlib import Path
 import stat
 import subprocess
 import sys
@@ -9,6 +7,10 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from pathlib import Path
+from unittest.mock import patch
+
+from scripts import export
 
 EVENTS = {
     "events/gpubench/2026-12-13/20261213T060000000Z-aaaa1111bbbb2222.json": (
@@ -82,12 +84,101 @@ class MockExportHandler(http.server.BaseHTTPRequestHandler):
             body = b"".join(EVENTS[k] for k in sorted(EVENTS))
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("X-Event-Count", str(len(EVENTS)))
             self.end_headers()
             self.wfile.write(body)
             return
 
         self.send_response(404)
         self.end_headers()
+
+
+class ExportIntegrityTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.out = Path(tmp.name)
+        self.snapshot = self.out / "events.ndjson"
+        self.snapshot.write_bytes(b'{"previous":true}\n')
+
+    def test_short_object_preserves_previous_copy(self) -> None:
+        key, body = next(iter(EVENTS.items()))
+        dest = self.out / key
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(b"previous")
+        listing = {"events": [{"key": key, "size": len(body)}], "truncated": False}
+        with (
+            patch(
+                "scripts.export.http_get",
+                side_effect=[(json.dumps(listing).encode(), {}), (body[:-1], {})],
+            ),
+            self.assertRaisesRegex(SystemExit, "size"),
+        ):
+            export.sync_directory("http://test", TOKEN, self.out, None, None, 1, 1)
+        self.assertEqual(dest.read_bytes(), b"previous")
+        self.assertEqual(list(dest.parent.iterdir()), [dest])
+
+    def test_invalid_listing_cannot_report_a_successful_sync(self) -> None:
+        for listing in [
+            {"truncated": False},
+            {"events": []},
+            {"events": [{"key": next(iter(EVENTS))}], "truncated": False},
+        ]:
+            with (
+                self.subTest(listing=listing),
+                patch("scripts.export.http_get", return_value=(json.dumps(listing).encode(), {})),
+                self.assertRaisesRegex(SystemExit, "listing"),
+            ):
+                export.sync_directory("http://test", TOKEN, self.out, None, None, 1, 1)
+
+    def test_truncated_listing_requires_a_new_cursor(self) -> None:
+        for cursors in [[None], ["one", "two", "one"]]:
+            pages = [
+                (json.dumps({"events": [], "truncated": True, "cursor": c}).encode(), {})
+                for c in cursors
+            ]
+            with (
+                self.subTest(cursors=cursors),
+                patch("scripts.export.http_get", side_effect=pages),
+                self.assertRaisesRegex(SystemExit, "cursor"),
+            ):
+                export.sync_directory("http://test", TOKEN, self.out, None, None, 1, 1)
+
+    def test_bad_second_page_preserves_snapshot_and_removes_temp_file(self) -> None:
+        first = (b"{}\n", {"x-event-count": "1", "x-next-cursor": "one"})
+        for second in [
+            (b"{}\n", {"x-event-count": "2"}),
+            (b"{}\n{", {"x-event-count": "1"}),
+            (b"", {"x-event-count": "1"}),
+            (b"{}\n", {"x-event-count": "invalid"}),
+            (b"", {}),
+            first,
+        ]:
+            with (
+                self.subTest(page=second),
+                patch("scripts.export.http_get", side_effect=[first, second]),
+                self.assertRaises(SystemExit),
+            ):
+                export.export_ndjson("http://test", TOKEN, self.snapshot, None, None, 1, 1)
+            self.assertEqual(self.snapshot.read_bytes(), b'{"previous":true}\n')
+            self.assertEqual(list(self.out.iterdir()), [self.snapshot])
+
+    def test_empty_export_is_valid(self) -> None:
+        with patch("scripts.export.http_get", return_value=(b"", {"x-event-count": "0"})):
+            result = export.export_ndjson("http://test", TOKEN, self.snapshot, None, None, 1, 1)
+        self.assertEqual(result, {"events": 0})
+        self.assertEqual(self.snapshot.read_bytes(), b"")
+
+    def test_complete_pages_replace_snapshot_in_order(self) -> None:
+        pages = [
+            (b'{"a":1}\n', {"x-event-count": "1", "x-next-cursor": "a+b"}),
+            (b'{"b":2}\n', {"x-event-count": "1"}),
+        ]
+        with patch("scripts.export.http_get", side_effect=pages) as get:
+            result = export.export_ndjson("http://test", TOKEN, self.snapshot, None, None, 1, 1)
+        self.assertIn("cursor=a%2Bb", get.call_args.args[0])
+        self.assertEqual(result, {"events": 2})
+        self.assertEqual(self.snapshot.read_bytes(), b'{"a":1}\n{"b":2}\n')
 
 
 class ExportScriptTest(unittest.TestCase):

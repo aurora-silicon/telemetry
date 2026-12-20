@@ -197,7 +197,7 @@ All export endpoints are read-only and require `Authorization: Bearer <EXPORT_TO
 
 - `GET /v1/export/events?type=<type>&date=<YYYY-MM-DD>&limit=<1..1000>&cursor=<cursor>` — list stored event keys (`date` requires `type`)
 - `GET /v1/export/object?key=events/...` — download one stored event JSON object
-- `GET /v1/export/ndjson?type=<type>&date=<YYYY-MM-DD>&limit=<1..500>&cursor=<cursor>` — stream events as NDJSON (next page cursor returned in `X-Next-Cursor`)
+- `GET /v1/export/ndjson?type=<type>&date=<YYYY-MM-DD>&limit=<1..500>&cursor=<cursor>` — stream events as NDJSON (page count in `X-Event-Count`, next page cursor in `X-Next-Cursor`)
 
 ### Incremental sync to a local directory
 
@@ -217,6 +217,8 @@ python3 scripts/export.py --type installer --ndjson ./installer-events.ndjson
 ```
 
 You can also pass `--token-file ~/.config/aurora-telemetry/export-token` instead of setting an environment variable. Keep export tokens outside the repository with `0600` permissions.
+
+The exporter checks each object against its listed byte size before replacing the local copy. NDJSON exports require newline-terminated records matching each page’s `X-Event-Count`. A count mismatch or a repeated cursor aborts the export and leaves the previous NDJSON file intact.
 
 ### Direct `curl` export
 
