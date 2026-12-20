@@ -1,4 +1,4 @@
-import { computeAnalytics } from "./analytics.js";
+import { computeAnalytics, listEventPages } from "./analytics.js";
 import type { Env, StoredEvent } from "./types.js";
 import { parseLimit } from "./validation.js";
 
@@ -99,6 +99,7 @@ export interface PublicGpubenchRun {
 export interface PublicGpubenchResponse {
   ok: true;
   generated_at: string;
+  list_truncated: boolean;
   totals: {
     submissions: number;
     sampled: number;
@@ -243,16 +244,24 @@ export async function computePublicGpubench(
   now = new Date(),
 ): Promise<PublicGpubenchResponse> {
   const sample = parseLimit(url.searchParams.get("limit"), 35, GPUBENCH_SAMPLE_MAX);
-  const listing = await env.TELEMETRY_BUCKET.list({
-    prefix: "events/gpubench/",
-    limit: 1000,
-  });
-
-  const sorted = [...listing.objects].sort((a, b) => {
-    const diff = b.uploaded.getTime() - a.uploaded.getTime();
-    return diff !== 0 ? diff : b.key.localeCompare(a.key);
-  });
-  const selected = sorted.slice(0, sample);
+  let submissions = 0;
+  let listTruncated = false;
+  let selected: R2Object[] = [];
+  for await (const listing of listEventPages(
+    env.TELEMETRY_BUCKET,
+    "events/gpubench/",
+  )) {
+    submissions += listing.objects.length;
+    listTruncated = listing.truncated;
+    // R2 lists by key. Keep only the newest candidates between pages.
+    selected = selected
+      .concat(listing.objects)
+      .sort((a, b) => {
+        const diff = b.uploaded.getTime() - a.uploaded.getTime();
+        return diff !== 0 ? diff : b.key.localeCompare(a.key);
+      })
+      .slice(0, sample);
+  }
 
   interface GroupAcc {
     device: string;
@@ -437,8 +446,9 @@ export async function computePublicGpubench(
   return {
     ok: true,
     generated_at: now.toISOString(),
+    list_truncated: listTruncated,
     totals: {
-      submissions: listing.objects.length,
+      submissions,
       sampled: recentRuns.length,
       devices: devices.size,
       ok_rows: totalOk,

@@ -183,6 +183,20 @@ function buildDateWindow(now: Date, days: number): string[] {
   return result;
 }
 
+export async function* listEventPages(bucket: R2Bucket, prefix: string) {
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+    const listing = await bucket.list({
+      prefix,
+      limit: LIST_PAGE_LIMIT,
+      cursor,
+    });
+    yield listing;
+    if (!listing.truncated || !listing.cursor) break;
+    cursor = listing.cursor;
+  }
+}
+
 export async function computeAnalytics(
   url: URL,
   env: Env,
@@ -196,27 +210,14 @@ export async function computeAnalytics(
     sampleRaw === "0" ? 0 : parseLimit(sampleRaw, 35, 40);
 
   const items: ParsedKey[] = [];
-  let cursor: string | undefined;
   let listTruncated = false;
-
-  for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
-    const listing = await env.TELEMETRY_BUCKET.list({
-      prefix,
-      limit: LIST_PAGE_LIMIT,
-      cursor,
-    });
+  for await (const listing of listEventPages(env.TELEMETRY_BUCKET, prefix)) {
+    listTruncated = listing.truncated;
     for (const obj of listing.objects) {
       const parsed = parseEventKey(obj);
       if (parsed) {
         items.push(parsed);
       }
-    }
-    if (!listing.truncated || !listing.cursor) {
-      break;
-    }
-    cursor = listing.cursor;
-    if (page === MAX_LIST_PAGES - 1) {
-      listTruncated = true;
     }
   }
 
