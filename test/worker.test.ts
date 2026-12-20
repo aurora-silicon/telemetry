@@ -848,4 +848,82 @@ describe("aurora-telemetry worker", () => {
     });
     expect(gpuFeed.recent_runs[0]?.mesa_sha).toBe("abc1234");
   });
+
+  it("selects the newest gpubench uploads across R2 pages before fetching bodies", async () => {
+    const { env, bucket } = makeEnv();
+    const prefix = "events/gpubench/2026-12-13/";
+    for (let i = 0; i < 1001; i += 1) {
+      const key = prefix + String(i).padStart(4, "0") + ".json";
+      await bucket.put(key, JSON.stringify({ data: { device: String(i) } }));
+      bucket.objects.get(key)!.uploaded = new Date(i === 1 ? 2000 : i);
+    }
+    await bucket.put("events/installer/2026-12-13/other.json", "{}");
+    const get = vi.spyOn(bucket, "get");
+    const res = await handleRequest(
+      new Request(
+        "https://telemetry.aurorasilicon.org/v1/public/gpubench?limit=2",
+      ),
+      env,
+    );
+    expect(await res.json()).toMatchObject({
+      totals: { submissions: 1001, sampled: 2 },
+      recent_runs: [{ device: "1" }, { device: "1000" }],
+      list_truncated: false,
+    });
+    expect(get.mock.calls).toEqual([
+      [prefix + "0001.json"],
+      [prefix + "1000.json"],
+    ]);
+  });
+
+  it("bounds public gpubench listings and flags partial totals on short R2 pages", async () => {
+    const { env, bucket } = makeEnv();
+    const list = bucket.list.bind(bucket);
+    const calls = vi
+      .spyOn(bucket, "list")
+      .mockImplementation((options) => list({ ...options, limit: 1 }));
+    for (let i = 0; i < 6; i += 1) {
+      const key = `events/gpubench/2026-12-13/${i}.json`;
+      await bucket.put(key, JSON.stringify({ data: { device: String(i) } }));
+      bucket.objects.get(key)!.uploaded = new Date(0);
+    }
+    const res = await handleRequest(
+      new Request(
+        "https://telemetry.aurorasilicon.org/v1/public/gpubench?limit=1",
+      ),
+      env,
+    );
+    expect(await res.json()).toMatchObject({
+      totals: { submissions: 5, sampled: 1 },
+      recent_runs: [{ device: "4" }],
+      list_truncated: true,
+    });
+    expect(calls).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps filtered analytics complete when the fifth page is the last", async () => {
+    const { env, bucket } = makeEnv();
+    const list = bucket.list.bind(bucket);
+    vi.spyOn(bucket, "list").mockImplementation((options) =>
+      list({ ...options, limit: 1 }),
+    );
+    for (let i = 0; i < 5; i += 1) {
+      await bucket.put(`events/installer/2026-12-13/${i}.json`, "{}");
+    }
+    await bucket.put("events/gpubench/2026-12-13/other.json", "{}");
+    const res = await handleRequest(
+      new Request(
+        "https://telemetry.aurorasilicon.org/v1/admin/analytics?type=installer&sample=0",
+        {
+          headers: { Authorization: `Bearer ${env.EXPORT_TOKEN}` },
+        },
+      ),
+      env,
+    );
+    expect(await res.json()).toMatchObject({
+      totals: { events: 5, types: 1 },
+      recent: [],
+      list_truncated: false,
+    });
+  });
 });
