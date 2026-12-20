@@ -355,7 +355,8 @@ export function validateExportPrefix(
 }
 
 export function validateExportKey(key: string | null): string {
-  if (!key || !EXPORT_KEY_RE.test(key) || key.includes("..")) {
+  // Event types can contain consecutive dots. Keep the extra restriction on filenames.
+  if (!key || !EXPORT_KEY_RE.test(key) || key.slice(key.lastIndexOf("/") + 1).includes("..")) {
     throw new HttpError(
       400,
       "invalid_key",
