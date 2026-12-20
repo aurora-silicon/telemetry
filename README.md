@@ -174,7 +174,7 @@ Stored object shape:
 Visiting `https://telemetry.aurorasilicon.org/` in a browser (`Accept: text/html`) serves a public transparency dashboard displaying strictly aggregated, opt-in statistics — never raw events, event IDs, or personal identifiers:
 
 - `GET /v1/public/stats?days=30` — aggregated totals, daily submission counts, installer profile counts, per-board `aurora-diag` qualification counts, and `gpubench` device counts (CORS-enabled, cached 60s).
-- `GET /v1/public/gpubench?limit=35` — sanitized crowdsourced `gpubench` device/OS/API summaries and median primary benchmark highlights consumed by `https://gpu.aurorasilicon.org` (CORS-enabled, cached 60s). The feed selects the newest uploads across up to five R2 pages. When `list_truncated` is true, totals and recent runs cover only the scanned pages.
+- `GET /v1/public/gpubench?limit=35` — sanitized crowdsourced `gpubench` device/OS/API summaries and median primary benchmark highlights consumed by `https://gpu.aurorasilicon.org` (CORS-enabled, cached 60s). Each median combines only rows with the same test, primary metric, unit and preferred direction within a device/OS/API group. The feed selects the newest uploads across up to five R2 pages. When `list_truncated` is true, totals and recent runs cover only the scanned pages.
 
 Clients requesting JSON (`Accept: application/json` or `curl`) at `GET /` continue to receive the JSON service metadata document.
 
