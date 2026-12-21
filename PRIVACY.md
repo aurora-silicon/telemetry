@@ -49,7 +49,7 @@ Because no report is kept, we cannot look up, export or delete one person's repo
 
 ## What is public
 
-[Install statistics](https://aurorasilicon.org/stats/) shows totals. Any group with fewer than 5 reports is shown as "Other". Rates and medians appear only after 20 reports.
+[Install statistics](https://aurorasilicon.org/stats/) shows totals. In the breakdowns, any group with fewer than 5 reports is shown as "Other". The overall and daily totals are exact, even when they are small. Rates and medians appear only after 20 reports.
 
 ## Changing your mind
 
