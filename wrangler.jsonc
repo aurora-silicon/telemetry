@@ -28,6 +28,12 @@
       "migrations_dir": "migrations"
     }
   ],
+  // From the Cloudflare Access application (README, "Developer access").
+  // Identifiers, not secrets. While empty, /v1/admin/stats answers 503.
+  "vars": {
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": ""
+  },
   "triggers": {
     "crons": ["17 3 * * *"]
   },

@@ -289,6 +289,16 @@ export const ADMIN_HTML = `<!doctype html>
       </div>
     </header>
 
+    <section id="live-view" class="card" style="margin-bottom:20px">
+      <div class="table-head">
+        <h3 style="margin:0">Installs, live&nbsp; <span id="live-updated"></span></h3>
+        <button id="live-refresh-btn" type="button">Refresh</button>
+      </div>
+      <p id="live-status" class="muted" role="status">Loading…</p>
+      <div id="live-kpis" class="kpis"></div>
+      <div id="live-panels" class="grid-3"></div>
+    </section>
+
     <section id="auth-view" class="auth-card">
       <h2>Admin Sign-In</h2>
       <p>Enter the private Bearer export token for <code>telemetry.aurorasilicon.org</code>. The token stays in <code>sessionStorage</code> for this tab only and is never sent in URLs.</p>
@@ -797,6 +807,83 @@ export const ADMIN_HTML = `<!doctype html>
           $("status-notice").classList.remove("hidden");
         }
       });
+
+      // Live install totals. Cloudflare Access signs the person in, not the token.
+      const LIVE_PANELS = [
+        ["Mac model", (d) => d.by_model], ["Distribution", (d) => d.by_distro],
+        ["Desktop", (d) => d.by_desktop], ["Mac family, distribution, desktop", (d) => d.by_system],
+        ["Channel", (d) => d.by_channel], ["Kind of install", (d) => d.by_mode],
+        ["Encrypted", (d) => d.by_encryption], ["macOS", (d) => d.by_macos],
+        ["Installer version", (d) => d.details["completed.installer"]],
+        ["Release", (d) => d.details["completed.release"]],
+        ["Failed: step", (d) => d.failed_phases], ["Failed: system", (d) => d.details["failed.system"]],
+        ["Failed: model", (d) => d.details["failed.model"]],
+        ["Failed: channel", (d) => d.details["failed.channel"]],
+        ["Failed: release", (d) => d.details["failed.release"]],
+        ["Stage 1", (d) => d.first_boot.by_stage1], ["Stage 2", (d) => d.first_boot.by_stage2],
+        ["U-Boot", (d) => d.first_boot.by_uboot],
+        ["Stage 1, Stage 2, U-Boot together", (d) => d.first_boot.by_boot_set],
+        ["Stub firmware", (d) => d.first_boot.by_stub_firmware],
+        ["System firmware", (d) => d.first_boot.by_system_firmware],
+        ["Failed services at first start", (d) => d.details["boot.failed_units"]],
+        ["Setup errors: step", (d) => d.first_boot.setup_errors],
+        ["Setup errors: system", (d) => d.details["error.system"]],
+        ["Setup errors: Stage 2", (d) => d.details["error.stage2"]],
+      ];
+      const percent = (rate) => (rate === null ? "—" : (rate * 100).toFixed(1) + "%");
+
+      function renderLive(d) {
+        const kpis = [
+          ["Installs", d.installs, d.since ? "since " + d.since : "none yet"],
+          ["Failed", d.failed, percent(d.success_rate) + " finished"],
+          ["Median install", d.median_minutes === null ? "—" : d.median_minutes + " min", "before the restart"],
+          ["First starts", d.first_boot.reports, percent(d.first_boot.reached_rate) + " reached a sign-in"],
+        ];
+        clearNode($("live-kpis"));
+        for (const [label, value, sub] of kpis) {
+          const card = el("div", { class: "card" });
+          card.append(el("div", { class: "kpi-label" }, label), el("div", { class: "kpi-value" }, String(value)),
+            el("div", { class: "kpi-sub" }, sub));
+          $("live-kpis").append(card);
+        }
+        clearNode($("live-panels"));
+        for (const [title, pick] of LIVE_PANELS) {
+          const groups = pick(d) || [];
+          if (!groups.length) continue;
+          const card = el("div", { class: "card" });
+          const table = el("table");
+          for (const g of groups) {
+            const row = el("tr");
+            row.append(el("td", null, g.value.replaceAll("|", " · ")),
+              el("td", { style: "text-align:right" }, String(g.count)));
+            table.append(row);
+          }
+          const list = el("div", { style: "max-height:300px;overflow-y:auto", tabindex: "0", role: "region", "aria-label": title });
+          list.append(table);
+          card.append(el("h3", null, title), list);
+          $("live-panels").append(card);
+        }
+      }
+
+      async function loadLive() {
+        try {
+          // An expired sign-in answers with a redirect to the sign-in page.
+          const res = await fetch("/v1/admin/stats", { cache: "no-store", redirect: "manual" });
+          if (res.type === "opaqueredirect") throw new Error("Your sign-in has expired. Reload the page.");
+          const body = await res.json();
+          if (!res.ok) throw new Error(body.message || "HTTP " + res.status);
+          renderLive(body);
+          $("live-updated").textContent = fmtUtc(body.generated_at);
+          $("live-status").textContent = "Totals only, including small groups. Please don't publish them.";
+        } catch (err) {
+          clearNode($("live-kpis"));
+          clearNode($("live-panels"));
+          $("live-updated").textContent = "";
+          $("live-status").textContent = "Live totals aren't available: " + err.message;
+        }
+      }
+      $("live-refresh-btn").addEventListener("click", loadLive);
+      loadLive();
 
       if (getToken()) {
         loadAnalytics();

@@ -391,11 +391,11 @@ export interface PublicStats {
 }
 
 /** Largest first, with every group under the minimum merged into "other". */
-export function publicGroups(counts: Map<string, number>): PublicCount[] {
+export function publicGroups(counts: Map<string, number>, minimum = MIN_PUBLIC_GROUP): PublicCount[] {
   let other = 0;
   const out: PublicCount[] = [];
   for (const [value, count] of counts) {
-    if (count < MIN_PUBLIC_GROUP) other += count;
+    if (count < minimum) other += count;
     else out.push({ value, count });
   }
   out.sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
@@ -403,10 +403,10 @@ export function publicGroups(counts: Map<string, number>): PublicCount[] {
   return out;
 }
 
-export function histogramMedian(histogram: Map<string, number>): number | null {
+export function histogramMedian(histogram: Map<string, number>, minimum = MIN_PUBLIC_SAMPLE): number | null {
   const rows = [...histogram].map(([v, n]) => [Number(v), n] as const).sort((a, b) => a[0] - b[0]);
   const total = rows.reduce((sum, [, n]) => sum + n, 0);
-  if (total < MIN_PUBLIC_SAMPLE) return null;
+  if (total === 0 || total < minimum) return null;
   let seen = 0;
   for (const [value, n] of rows) {
     seen += n;
@@ -424,8 +424,19 @@ const PUBLIC_DIMS = [
 ];
 
 const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum, n) => sum + n, 0);
-const rate = (part: number, whole: number) =>
-  whole >= MIN_PUBLIC_SAMPLE ? Number((part / whole).toFixed(3)) : null;
+
+/** The smallest group and the smallest sample for a rate that are shown. */
+interface Minimums { group: number; sample: number }
+const PUBLIC: Minimums = { group: MIN_PUBLIC_GROUP, sample: MIN_PUBLIC_SAMPLE };
+const LIVE: Minimums = { group: 1, sample: 1 };
+
+/** More counters for developers: what fails where, and on which build. */
+const LIVE_DIMS = [
+  "failed.system", "failed.model", "failed.channel", "failed.macos", "failed.mode",
+  "completed.installer", "failed.installer", "completed.release", "failed.release",
+  "boot.system", "boot.channel", "boot.failed_units", "boot.setup_failure",
+  "error.system", "error.channel", "error.stage2",
+];
 
 /** Counts added up under a new key. */
 function regroup(counts: Map<string, number>, name: (key: string) => string): Map<string, number> {
@@ -439,12 +450,31 @@ function regroup(counts: Map<string, number>, name: (key: string) => string): Ma
 
 /** Current totals. Only ever published through publishStats. */
 export async function computePublicStats(env: Env, now = new Date()): Promise<PublicStats> {
+  const { totals, daily } = await countRows(env, now, PUBLIC_DIMS);
+  return summarize(totals, daily, now);
+}
+
+export interface LiveStats extends PublicStats {
+  details: Record<string, PublicCount[]>;
+}
+
+/** Totals up to this moment, with small groups. For signed-in developers only. */
+export async function computeLiveStats(env: Env, now = new Date()): Promise<LiveStats> {
+  const { totals, daily } = await countRows(env, now, [...PUBLIC_DIMS, ...LIVE_DIMS]);
+  const details = LIVE_DIMS.map((dim): [string, PublicCount[]] => [
+    dim,
+    publicGroups(new Map(totals.filter((row) => row.dim === dim).map((row) => [row.value, row.n])), LIVE.group),
+  ]);
+  return { ...summarize(totals, daily, now, LIVE), details: Object.fromEntries(details) };
+}
+
+async function countRows(env: Env, now: Date, dims: string[]) {
   const db = database(env);
   const cutoff = new Date(now.getTime() - (DAILY_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
   const [totals, daily] = await db.batch<CountRow>([
     db.prepare(
       "SELECT dim, value, SUM(n) AS n, MIN(bucket) AS since FROM report_counts " +
-        `WHERE dim IN (${PUBLIC_DIMS.map((d) => `'${d}'`).join(", ")}) GROUP BY dim, value`,
+        `WHERE dim IN (${dims.map((d) => `'${d}'`).join(", ")}) GROUP BY dim, value`,
     ),
     db
       .prepare(
@@ -454,12 +484,16 @@ export async function computePublicStats(env: Env, now = new Date()): Promise<Pu
       .bind(cutoff),
   ]);
 
-  return summarize(totals!.results, daily!.results, now);
+  return { totals: totals!.results, daily: daily!.results };
 }
 
 type CountRow = { dim: string; value: string; n: number; since: string };
 
-function summarize(totals: CountRow[], daily: CountRow[], now: Date): PublicStats {
+function summarize(totals: CountRow[], daily: CountRow[], now: Date, minimum = PUBLIC): PublicStats {
+  const groups = (counts: Map<string, number>) => publicGroups(counts, minimum.group);
+  const median = (counts: Map<string, number>) => histogramMedian(counts, minimum.sample);
+  const rate = (part: number, whole: number) =>
+    whole >= minimum.sample ? Number((part / whole).toFixed(3)) : null;
   const dims = new Map<string, Map<string, number>>();
   let since: string | null = null;
   for (const row of totals) {
@@ -478,7 +512,7 @@ function summarize(totals: CountRow[], daily: CountRow[], now: Date): PublicStat
 
   const installs = dim("outcome").get("completed") ?? 0;
   const failed = dim("outcome").get("failed") ?? 0;
-  const median = histogramMedian(dim("completed.seconds"));
+  const installSeconds = median(dim("completed.seconds"));
   const systems = dim("completed.system");
   const results = dim("boot.result");
   const boots = total(results);
@@ -489,30 +523,30 @@ function summarize(totals: CountRow[], daily: CountRow[], now: Date): PublicStat
     installs,
     failed,
     success_rate: rate(installs, installs + failed),
-    median_minutes: median === null ? null : Math.round(median / 60),
-    by_chip: publicGroups(regroup(systems, (key) => key.split("|")[0]!)),
-    by_model: publicGroups(dim("completed.model")),
-    by_distro: publicGroups(regroup(systems, (key) => key.split("|")[1]!)),
-    by_desktop: publicGroups(regroup(systems, (key) => key.split("|")[2]!)),
-    by_system: publicGroups(regroup(systems, (key) => key.replace(/ [^|]*/, ""))),
-    by_channel: publicGroups(dim("completed.channel")),
-    by_mode: publicGroups(dim("completed.mode")),
-    by_encryption: publicGroups(dim("completed.encrypted")),
-    by_macos: publicGroups(dim("completed.macos")),
-    failed_phases: publicGroups(dim("failed.phase")),
+    median_minutes: installSeconds === null ? null : Math.round(installSeconds / 60),
+    by_chip: groups(regroup(systems, (key) => key.split("|")[0]!)),
+    by_model: groups(dim("completed.model")),
+    by_distro: groups(regroup(systems, (key) => key.split("|")[1]!)),
+    by_desktop: groups(regroup(systems, (key) => key.split("|")[2]!)),
+    by_system: groups(regroup(systems, (key) => key.replace(/ [^|]*/, ""))),
+    by_channel: groups(dim("completed.channel")),
+    by_mode: groups(dim("completed.mode")),
+    by_encryption: groups(dim("completed.encrypted")),
+    by_macos: groups(dim("completed.macos")),
+    failed_phases: groups(dim("failed.phase")),
     daily: [...days.values()],
     first_boot: {
       reports: boots,
       reached_rate: rate(boots - (results.get("failed") ?? 0), boots),
-      median_seconds: histogramMedian(dim("boot.seconds")),
+      median_seconds: median(dim("boot.seconds")),
       clean_rate: rate(dim("boot.failed_units").get("0") ?? 0, boots),
-      by_stage1: publicGroups(dim("boot.stage1")),
-      by_stage2: publicGroups(dim("boot.stage2")),
-      by_uboot: publicGroups(dim("boot.uboot")),
-      by_boot_set: publicGroups(dim("boot.boot_set")),
-      by_stub_firmware: publicGroups(dim("boot.stub_firmware")),
-      by_system_firmware: publicGroups(dim("boot.system_firmware")),
-      setup_errors: publicGroups(dim("error.step")),
+      by_stage1: groups(dim("boot.stage1")),
+      by_stage2: groups(dim("boot.stage2")),
+      by_uboot: groups(dim("boot.uboot")),
+      by_boot_set: groups(dim("boot.boot_set")),
+      by_stub_firmware: groups(dim("boot.stub_firmware")),
+      by_system_firmware: groups(dim("boot.system_firmware")),
+      setup_errors: groups(dim("error.step")),
     },
   };
 }

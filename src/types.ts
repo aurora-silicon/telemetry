@@ -9,6 +9,10 @@ export interface Env {
   CLIENT_RATE_LIMIT?: RateLimitBinding;
   LOCATION_BURST_LIMIT?: RateLimitBinding;
   EXPORT_TOKEN?: string;
+  /** Cloudflare Access, for the developers' live totals: `<team>.cloudflareaccess.com`. */
+  ACCESS_TEAM_DOMAIN?: string;
+  /** The Access application's audience tag. An identifier, not a secret. */
+  ACCESS_AUD?: string;
   RATE_LIMIT_SALT?: string;
   MAX_BODY_BYTES?: string;
 }

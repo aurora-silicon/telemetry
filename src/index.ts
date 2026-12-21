@@ -1,7 +1,9 @@
+import { requireAccess } from "./access.js";
 import { ADMIN_HTML } from "./admin-ui.js";
 import { computeAnalytics } from "./analytics.js";
 import { verifyExportAuth } from "./auth.js";
 import {
+  computeLiveStats,
   forgetReportIds,
   publishedStats,
   publishStats,
@@ -461,6 +463,14 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         return methodNotAllowed(["GET", "HEAD"]);
       }
       return handleAdminPage(method);
+    }
+
+    if (pathname === "/v1/admin/stats") {
+      if (method !== "GET") {
+        return methodNotAllowed(["GET"]);
+      }
+      await requireAccess(request, env);
+      return jsonResponse(await computeLiveStats(env));
     }
 
     if (pathname === "/v1/admin/analytics") {
