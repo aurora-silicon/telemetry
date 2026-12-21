@@ -215,6 +215,18 @@ https://telemetry.aurorasilicon.org/admin
 - Powered by `GET /v1/admin/analytics?type=<type>&days=<1..365>&sample=<0..40>` (protected by the same constant-time Bearer check, failing closed with `503` if `EXPORT_TOKEN` is unset).
 - Displays total/24h/7d event KPIs, daily stacked volume charts, event-type distribution, domain breakdowns (`gpubench`, `installer`, `device-qualification`), a filterable recent-event explorer with live JSON inspection, and one-click JSON/NDJSON download.
 
+### Developer access
+
+`/admin` shows live install totals above the token sign-in, from `GET /v1/admin/stats`. They are the same counters as the public ones, but up to the minute and with groups under 5, so don't publish them. No reports, IP addresses or report times exist to show; the finest date is the day, for the overall totals.
+
+Core developers sign in with GitHub through Cloudflare Access; there is no shared password or token. The Worker also checks Access's signature itself, so without Access it answers `401`, and `503` while it isn't configured. The one-time setup, in Cloudflare Zero Trust (the free plan is enough):
+
+1. **Integrations > Identity providers** (or Settings > Authentication): add GitHub. It needs a GitHub OAuth app of the `aurora-silicon` organization with the callback `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`. The organization must approve the app, so that it can see team membership.
+2. **Access > Applications:** add one self-hosted application with two destinations: `telemetry.aurorasilicon.org/admin` and `telemetry.aurorasilicon.org/v1/admin/stats`. Leave out `/v1/admin/analytics` and `/v1/export`, which scripts use with the export token.
+3. Give it one Allow policy: GitHub organization `aurora-silicon`, team `core`. An email list works too. Allow only GitHub as the sign-in method.
+4. Set `ACCESS_TEAM_DOMAIN` (`<team>.cloudflareaccess.com`) and `ACCESS_AUD` (the application's audience tag) in `wrangler.jsonc`, and deploy. Neither is a secret.
+5. Check: `curl -i https://telemetry.aurorasilicon.org/v1/admin/stats` must redirect to the sign-in page, never return totals.
+
 ## Private Export to Local Disk
 
 All export endpoints are read-only and require `Authorization: Bearer <EXPORT_TOKEN>`:
