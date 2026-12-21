@@ -24,6 +24,7 @@
     {
       "binding": "REPORTS_DB",
       "database_name": "aurora-stats",
+      "database_id": "c5367f60-8359-4de1-a4e6-f3d84100ef77",
       "migrations_dir": "migrations"
     }
   ],
