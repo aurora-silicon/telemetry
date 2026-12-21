@@ -1,6 +1,13 @@
 import { ADMIN_HTML } from "./admin-ui.js";
 import { computeAnalytics } from "./analytics.js";
 import { verifyExportAuth } from "./auth.js";
+import {
+  computePublicInstalls,
+  forgetReportIds,
+  INSTALL_MAX_BODY_BYTES,
+  recordInstall,
+  validateInstallReport,
+} from "./installs.js";
 import { computePublicGpubench, computePublicStats } from "./public-stats.js";
 import { PUBLIC_HTML } from "./public-ui.js";
 import {
@@ -104,6 +111,33 @@ async function handleIngest(request: Request, env: Env): Promise<Response> {
     },
     201,
   );
+}
+
+async function handleInstallReport(request: Request, env: Env): Promise<Response> {
+  const now = new Date();
+  await enforceIngestRateLimits(request, env, now, "installs");
+  assertJsonContentType(request.headers.get("content-type"));
+  const bytes = await readBoundedBody(request, INSTALL_MAX_BODY_BYTES);
+  const report = validateInstallReport(parseUtf8Json(bytes));
+  const result = await recordInstall(report, env, now);
+  return jsonResponse({ ok: true, result }, result === "counted" ? 201 : 200);
+}
+
+/** Cached at the edge, so page views do not each read the database. */
+async function handlePublicInstalls(url: URL, env: Env): Promise<Response> {
+  const cache = typeof caches === "undefined" ? undefined : caches.default;
+  const key = new Request(`${url.origin}${url.pathname}`);
+  const hit = await cache?.match(key);
+  if (hit) return hit;
+  const response = new Response(`${JSON.stringify(await computePublicInstalls(env))}\n`, {
+    headers: {
+      ...PUBLIC_CORS_HEADERS,
+      "Cache-Control": "public, max-age=300",
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+  await cache?.put(key, response.clone());
+  return response;
 }
 
 async function requireExportAuth(request: Request, env: Env): Promise<void> {
@@ -364,6 +398,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
                 ingest: "POST /v1/events",
                 public_stats: "GET /v1/public/stats",
                 public_gpubench: "GET /v1/public/gpubench",
+                install_report: "POST /v1/installs",
+                public_installs: "GET /v1/public/installs",
                 admin: "GET /admin",
               },
               limits: {
@@ -399,6 +435,25 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       return method === "HEAD"
         ? new Response(null, { status: 200, headers: PUBLIC_CORS_HEADERS })
         : await handlePublicGpubench(url, env);
+    }
+
+    if (pathname === "/v1/public/installs") {
+      if (method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: PUBLIC_CORS_HEADERS });
+      }
+      if (method !== "GET" && method !== "HEAD") {
+        return methodNotAllowed(["GET", "HEAD", "OPTIONS"]);
+      }
+      return method === "HEAD"
+        ? new Response(null, { status: 200, headers: PUBLIC_CORS_HEADERS })
+        : await handlePublicInstalls(url, env);
+    }
+
+    if (pathname === "/v1/installs") {
+      if (method !== "POST") {
+        return methodNotAllowed(["POST"]);
+      }
+      return await handleInstallReport(request, env);
     }
 
     if (pathname === "/v1/events") {
@@ -482,5 +537,8 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
+  },
+  scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    return forgetReportIds(env);
   },
 } satisfies ExportedHandler<Env>;

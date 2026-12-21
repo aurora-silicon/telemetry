@@ -20,6 +20,16 @@
       "bucket_name": "aurora-telemetry"
     }
   ],
+  "d1_databases": [
+    {
+      "binding": "INSTALLS_DB",
+      "database_name": "aurora-installs",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["17 3 * * *"]
+  },
   "ratelimits": [
     {
       "name": "CLIENT_RATE_LIMIT",
@@ -34,6 +44,14 @@
       "namespace_id": "1002",
       "simple": {
         "limit": 600,
+        "period": 60
+      }
+    },
+    {
+      "name": "INSTALL_RATE_LIMIT",
+      "namespace_id": "1003",
+      "simple": {
+        "limit": 5,
         "period": 60
       }
     }
