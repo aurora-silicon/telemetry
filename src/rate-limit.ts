@@ -56,10 +56,10 @@ export async function enforceIngestRateLimits(
   request: Request,
   env: Env,
   now = new Date(),
-  scope: "ingest" | "installs" = "ingest",
+  scope: "ingest" | "reports" = "ingest",
 ): Promise<void> {
   const clientLimit =
-    scope === "installs" ? env.INSTALL_RATE_LIMIT ?? env.CLIENT_RATE_LIMIT : env.CLIENT_RATE_LIMIT;
+    scope === "reports" ? env.REPORT_RATE_LIMIT ?? env.CLIENT_RATE_LIMIT : env.CLIENT_RATE_LIMIT;
   if (clientLimit) {
     const clientKey = await deriveClientRateLimitKey(request, env, scope, now);
     const clientDecision = await clientLimit.limit({ key: clientKey });

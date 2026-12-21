@@ -12,6 +12,10 @@
     {
       "pattern": "telemetry.aurorasilicon.org",
       "custom_domain": true
+    },
+    {
+      "pattern": "stats.aurorasilicon.org",
+      "custom_domain": true
     }
   ],
   "r2_buckets": [
@@ -22,8 +26,8 @@
   ],
   "d1_databases": [
     {
-      "binding": "INSTALLS_DB",
-      "database_name": "aurora-installs",
+      "binding": "REPORTS_DB",
+      "database_name": "aurora-stats",
       "migrations_dir": "migrations"
     }
   ],
@@ -48,10 +52,10 @@
       }
     },
     {
-      "name": "INSTALL_RATE_LIMIT",
+      "name": "REPORT_RATE_LIMIT",
       "namespace_id": "1003",
       "simple": {
-        "limit": 5,
+        "limit": 10,
         "period": 60
       }
     }

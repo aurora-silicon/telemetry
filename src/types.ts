@@ -4,8 +4,8 @@ export interface RateLimitBinding {
 
 export interface Env {
   TELEMETRY_BUCKET: R2Bucket;
-  INSTALLS_DB?: D1Database;
-  INSTALL_RATE_LIMIT?: RateLimitBinding;
+  REPORTS_DB?: D1Database;
+  REPORT_RATE_LIMIT?: RateLimitBinding;
   CLIENT_RATE_LIMIT?: RateLimitBinding;
   LOCATION_BURST_LIMIT?: RateLimitBinding;
   EXPORT_TOKEN?: string;
