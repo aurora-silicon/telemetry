@@ -21,6 +21,8 @@ permissions:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,10 +44,10 @@ jobs:
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "::error::Set CLOUDFLARE_API_TOKEN (Workers Scripts:Edit + D1:Edit) and CLOUDFLARE_ACCOUNT_ID repository secrets before running deploy."
+            echo "::error::Set CLOUDFLARE_API_TOKEN (Edit Cloudflare Workers + D1:Edit, scoped to account and aurorasilicon.org zone) and CLOUDFLARE_ACCOUNT_ID in the protected production environment before running deploy."
             exit 1
           else
-            echo "::notice::Skipping automatic deploy: CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID repository secrets are not configured yet."
+            echo "::notice::Skipping automatic deploy: CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not configured in the production environment yet."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Apply remote D1 migrations
