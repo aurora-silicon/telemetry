@@ -60,7 +60,8 @@ export interface InstallReport extends System {
   outcome: "completed" | "failed";
   failed_phase?: InstallPhase;
   mode: (typeof MODES)[number];
-  encrypted: boolean;
+  /** Absent for `boot_update`, which leaves the disk as it is. */
+  encrypted?: boolean;
   installer: string;
   channel: (typeof CHANNELS)[number];
   release: number;
@@ -186,6 +187,8 @@ function installReport(raw: Record<string, unknown>): InstallReport {
     "outcome failed_phase mode encrypted installer channel release macos disk_gb seconds phase_seconds");
   const outcome = oneOf(raw, "outcome", ["completed", "failed"]);
   if (outcome === "completed" && raw["failed_phase"] !== undefined) bad("failed_phase");
+  const mode = oneOf(raw, "mode", MODES);
+  if (mode === "boot_update" && raw["encrypted"] !== undefined) bad("encrypted");
   const release = raw["release"];
   if (typeof release !== "number" || !Number.isSafeInteger(release) || release <= 0 || release >= 1e11) {
     bad("release");
@@ -202,8 +205,8 @@ function installReport(raw: Record<string, unknown>): InstallReport {
     ...system(raw),
     outcome,
     ...(outcome === "failed" ? { failed_phase: oneOf(raw, "failed_phase", INSTALL_PHASES) } : {}),
-    mode: oneOf(raw, "mode", MODES),
-    encrypted: flag(raw, "encrypted"),
+    mode,
+    ...(mode === "boot_update" ? {} : { encrypted: flag(raw, "encrypted") }),
     installer: text(raw, "installer", /^\d{1,3}\.\d{1,3}\.\d{1,3}$/),
     channel: oneOf(raw, "channel", CHANNELS),
     release,

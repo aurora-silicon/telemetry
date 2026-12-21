@@ -122,6 +122,14 @@ describe("install report validation", () => {
     expect(validateReport(failed)).toEqual(failed);
   });
 
+  it("takes encryption with every mode but a boot loader update", () => {
+    const { encrypted: _, ...rest } = base;
+    const update = { ...rest, mode: "boot_update" };
+    expect(validateReport(update)).toEqual(update);
+    expect(() => validateReport({ ...update, encrypted: true })).toThrow();
+    expect(() => validateReport(rest)).toThrow();
+  });
+
   it.each([
     ["serial", { serial: "C02XXXXXXXXX" }],
     ["hostname", { hostname: "someones-mac" }],
