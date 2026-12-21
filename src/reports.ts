@@ -437,10 +437,11 @@ function regroup(counts: Map<string, number>, name: (key: string) => string): Ma
   return out;
 }
 
+/** Current totals. Only ever published through publishStats. */
 export async function computePublicStats(env: Env, now = new Date()): Promise<PublicStats> {
   const db = database(env);
   const cutoff = new Date(now.getTime() - (DAILY_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
-  const [totals, daily] = await db.batch<{ dim: string; value: string; n: number; since: string }>([
+  const [totals, daily] = await db.batch<CountRow>([
     db.prepare(
       "SELECT dim, value, SUM(n) AS n, MIN(bucket) AS since FROM report_counts " +
         `WHERE dim IN (${PUBLIC_DIMS.map((d) => `'${d}'`).join(", ")}) GROUP BY dim, value`,
@@ -453,9 +454,15 @@ export async function computePublicStats(env: Env, now = new Date()): Promise<Pu
       .bind(cutoff),
   ]);
 
+  return summarize(totals!.results, daily!.results, now);
+}
+
+type CountRow = { dim: string; value: string; n: number; since: string };
+
+function summarize(totals: CountRow[], daily: CountRow[], now: Date): PublicStats {
   const dims = new Map<string, Map<string, number>>();
   let since: string | null = null;
-  for (const row of totals!.results) {
+  for (const row of totals) {
     if (!dims.has(row.dim)) dims.set(row.dim, new Map());
     dims.get(row.dim)!.set(row.value, row.n);
     if (row.dim === "outcome" && (since === null || row.since < since)) since = row.since;
@@ -463,7 +470,7 @@ export async function computePublicStats(env: Env, now = new Date()): Promise<Pu
   const dim = (name: string) => dims.get(name) ?? new Map<string, number>();
 
   const days = new Map<string, { date: string; installs: number; failed: number }>();
-  for (const row of daily!.results) {
+  for (const row of daily) {
     const entry = days.get(row.since) ?? { date: row.since, installs: 0, failed: 0 };
     entry[row.value === "completed" ? "installs" : "failed"] = row.n;
     days.set(row.since, entry);
@@ -508,4 +515,39 @@ export async function computePublicStats(env: Env, now = new Date()): Promise<Pu
       setup_errors: publicGroups(dim("error.step")),
     },
   };
+}
+
+/**
+ * Publishes new totals, from the daily schedule. If they followed every
+ * report, comparing two copies would show what one person installed. So each
+ * section also waits until it covers at least MIN_PUBLIC_GROUP new reports.
+ */
+export async function publishStats(env: Env, now = new Date()): Promise<void> {
+  if (!env.REPORTS_DB) return;
+  const { first_boot, ...installs } = await computePublicStats(env, now);
+  const upsert = env.REPORTS_DB.prepare(
+    "INSERT INTO report_public (section, reports, published_at, body) VALUES (?1, ?2, ?3, ?4) " +
+      "ON CONFLICT (section) DO UPDATE SET reports = excluded.reports, " +
+      "published_at = excluded.published_at, body = excluded.body " +
+      `WHERE excluded.reports >= report_public.reports + ${MIN_PUBLIC_GROUP}`,
+  );
+  const sections: Array<[string, number, object]> = [
+    ["installs", installs.installs + installs.failed, installs],
+    ["first_boot", first_boot.reports, first_boot],
+  ];
+  const ready = sections
+    .filter(([, reports]) => reports >= MIN_PUBLIC_GROUP)
+    .map(([name, reports, body]) => upsert.bind(name, reports, now.toISOString(), JSON.stringify(body)));
+  if (ready.length > 0) await env.REPORTS_DB.batch(ready);
+}
+
+/** The totals as last published, or empty ones before that. */
+export async function publishedStats(env: Env, now = new Date()): Promise<PublicStats> {
+  const { results } = await database(env)
+    .prepare("SELECT section, body FROM report_public")
+    .run<{ section: string; body: string }>();
+  const body = (section: string) =>
+    JSON.parse(results.find((row) => row.section === section)?.body ?? "{}") as object;
+  const empty = summarize([], [], now);
+  return { ...empty, ...body("installs"), first_boot: { ...empty.first_boot, ...body("first_boot") } };
 }

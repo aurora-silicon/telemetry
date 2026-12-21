@@ -8,6 +8,7 @@ import {
   type ErrorReport,
   type FirstBootReport,
   type InstallReport,
+  publishStats,
   recordReport,
   type Report,
   validateReport,
@@ -191,7 +192,7 @@ describe("install counters", () => {
     const res = await post(base);
     expect(res.status).toBe(201);
     const tables = db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
-    expect(tables.map((t) => t["name"])).toEqual(["report_counts", "report_seen"]);
+    expect(tables.map((t) => t["name"])).toEqual(["report_counts", "report_public", "report_seen"]);
     const dump = JSON.stringify([
       db.sqlite.prepare("SELECT * FROM report_counts").all(),
       db.sqlite.prepare("SELECT * FROM report_seen").all(),
@@ -294,6 +295,32 @@ describe("public install summary", () => {
       installs: 0, failed: 0, since: null, success_rate: null, median_minutes: null,
       by_chip: [], daily: [],
     });
+  });
+
+  it("publishes from the schedule, and only once 5 new reports hide each other", async () => {
+    const read = async () =>
+      (await handleRequest(new Request("https://stats.aurorasilicon.org/api/stats"), env)).json() as
+        Promise<{ installs: number; generated_at: string; first_boot: { reports: number } }>;
+    const add = async (n: number, report: Report) => {
+      for (let i = 0; i < n; i += 1) await recordReport({ ...report, report_id: uuid() }, env);
+    };
+    await add(4, base);
+    await add(5, boot);
+    expect((await read()).first_boot.reports).toBe(0); // Counted, not published.
+    await worker.scheduled({} as ScheduledController, env);
+    expect(await read()).toMatchObject({ installs: 0, first_boot: { reports: 5 } });
+
+    await add(1, base);
+    await publishStats(env, new Date("2026-12-22T03:17:00Z"));
+    expect(await read()).toMatchObject({ installs: 5, generated_at: "2026-12-22T03:17:00.000Z" });
+    await add(4, base);
+    await add(4, boot);
+    await publishStats(env, new Date("2026-12-23T03:17:00Z"));
+    expect(await read()).toMatchObject({
+      installs: 5, generated_at: "2026-12-22T03:17:00.000Z", first_boot: { reports: 5 } });
+    await add(1, base);
+    await publishStats(env, new Date("2026-12-24T03:17:00Z"));
+    expect(await read()).toMatchObject({ installs: 10, first_boot: { reports: 5 } });
   });
 
   it("aggregates, computes the rate and median, and folds small groups", async () => {

@@ -170,7 +170,7 @@ This counts as a real install, so use `wrangler dev` for testing.
 
 ### `GET /api/stats`
 
-Public totals for the website (CORS-enabled, cached 5 minutes): installs, failures, success rate and median time; counts by chip, model, distribution, desktop, all three together, channel, install mode, encryption and macOS version; 180 days of daily totals; and under `first_boot` the share that reached the desktop, start time and the Stage 1, Stage 2, U-Boot and firmware versions in use. Groups under 5 are merged into `other`; rates and medians are `null` below 20 reports. The counts come from unauthenticated opt-in reports, so treat them as indicative.
+Public totals for the website (CORS-enabled). The daily schedule (03:17 UTC) publishes them, installs and first boots separately, once each has 5 new reports, so comparing two copies doesn't expose one report. They hold: installs, failures, success rate and median time; counts by chip, model, distribution, desktop, all three together, channel, install mode, encryption and macOS version; 180 days of daily totals; and under `first_boot` the share that reached the desktop, start time and the Stage 1, Stage 2, U-Boot and firmware versions in use. Groups under 5 are merged into `other`; rates and medians are `null` below 20 reports. The counts come from unauthenticated opt-in reports, so treat them as indicative.
 
 ## Storage Layout (Private R2)
 

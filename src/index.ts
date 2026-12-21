@@ -2,8 +2,9 @@ import { ADMIN_HTML } from "./admin-ui.js";
 import { computeAnalytics } from "./analytics.js";
 import { verifyExportAuth } from "./auth.js";
 import {
-  computePublicStats as computePublicReports,
   forgetReportIds,
+  publishedStats,
+  publishStats,
   recordReport,
   REPORT_MAX_BODY_BYTES,
   validateReport,
@@ -129,7 +130,7 @@ async function handleReportStats(url: URL, env: Env): Promise<Response> {
   const key = new Request(`${url.origin}${url.pathname}`);
   const hit = await cache?.match(key);
   if (hit) return hit;
-  const response = new Response(`${JSON.stringify(await computePublicReports(env))}\n`, {
+  const response = new Response(`${JSON.stringify(await publishedStats(env))}\n`, {
     headers: {
       ...PUBLIC_CORS_HEADERS,
       "Cache-Control": "public, max-age=300",
@@ -538,7 +539,8 @@ export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return handleRequest(request, env);
   },
-  scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    return forgetReportIds(env);
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await forgetReportIds(env);
+    await publishStats(env);
   },
 } satisfies ExportedHandler<Env>;

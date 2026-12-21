@@ -7,6 +7,14 @@ CREATE TABLE report_counts (
   PRIMARY KEY (bucket, dim, value)
 ) WITHOUT ROWID;
 
+-- The totals as last published, one row for installs and one for first boots.
+CREATE TABLE report_public (
+  section TEXT PRIMARY KEY,
+  reports INTEGER NOT NULL,     -- how many reports these totals cover
+  published_at TEXT NOT NULL,
+  body TEXT NOT NULL
+) WITHOUT ROWID;
+
 -- Random report IDs, kept for 7 days so a retry is not counted twice.
 CREATE TABLE report_seen (
   report_id TEXT PRIMARY KEY,
