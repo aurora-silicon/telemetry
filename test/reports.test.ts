@@ -329,7 +329,7 @@ describe("public install summary", () => {
       { value: "other", count: 1 },
     ]);
     expect(stats.by_system).toEqual([
-      { value: "M4 Pro|fedora|gnome", count: 12 },
+      { value: "M4|fedora|gnome", count: 12 },
       { value: "M1|debian|kde", count: 6 },
       { value: "other", count: 1 },
     ]);

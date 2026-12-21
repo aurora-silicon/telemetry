@@ -366,7 +366,7 @@ export interface PublicStats {
   by_model: PublicCount[];
   by_distro: PublicCount[];
   by_desktop: PublicCount[];
-  /** `chip|distro|desktop` */
+  /** `family|distro|desktop`, where M4, M4 Pro and M4 Max are one family. */
   by_system: PublicCount[];
   by_channel: PublicCount[];
   by_mode: PublicCount[];
@@ -427,12 +427,12 @@ const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum,
 const rate = (part: number, whole: number) =>
   whole >= MIN_PUBLIC_SAMPLE ? Number((part / whole).toFixed(3)) : null;
 
-/** One part of a `|` key, summed over the others. */
-function sumBy(counts: Map<string, number>, index: number): Map<string, number> {
+/** Counts added up under a new key. */
+function regroup(counts: Map<string, number>, name: (key: string) => string): Map<string, number> {
   const out = new Map<string, number>();
   for (const [key, n] of counts) {
-    const part = key.split("|")[index]!;
-    out.set(part, (out.get(part) ?? 0) + n);
+    const group = name(key);
+    out.set(group, (out.get(group) ?? 0) + n);
   }
   return out;
 }
@@ -483,11 +483,11 @@ export async function computePublicStats(env: Env, now = new Date()): Promise<Pu
     failed,
     success_rate: rate(installs, installs + failed),
     median_minutes: median === null ? null : Math.round(median / 60),
-    by_chip: publicGroups(sumBy(systems, 0)),
+    by_chip: publicGroups(regroup(systems, (key) => key.split("|")[0]!)),
     by_model: publicGroups(dim("completed.model")),
-    by_distro: publicGroups(sumBy(systems, 1)),
-    by_desktop: publicGroups(sumBy(systems, 2)),
-    by_system: publicGroups(systems),
+    by_distro: publicGroups(regroup(systems, (key) => key.split("|")[1]!)),
+    by_desktop: publicGroups(regroup(systems, (key) => key.split("|")[2]!)),
+    by_system: publicGroups(regroup(systems, (key) => key.replace(/ [^|]*/, ""))),
     by_channel: publicGroups(dim("completed.channel")),
     by_mode: publicGroups(dim("completed.mode")),
     by_encryption: publicGroups(dim("completed.encrypted")),
