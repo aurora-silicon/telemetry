@@ -287,6 +287,18 @@ wrangler d1 migrations apply aurora-stats --remote
 npm run deploy
 ```
 
+## Deploying
+
+A push to `main` that changes the Worker starts `.github/workflows/deploy.yml`. It waits for a reviewer of the `production` environment, then runs the checks, applies the D1 migrations, deploys and checks the live endpoints. To deploy `main` by hand, run the workflow from the Actions tab.
+
+Set this up once, in this order:
+
+1. In the repository settings, create the environment `production`, with Core as required reviewers and deployments allowed from `main` only. GitHub creates a missing environment by itself on the first run, without any protection.
+2. Create a Cloudflare API token from the "Edit Cloudflare Workers" template, add D1 Edit, and limit it to this account and the `aurorasilicon.org` zone.
+3. Add `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as secrets of that environment, not of the repository. Repository secrets can be read by a workflow on any branch.
+
+Until the secrets exist, the workflow skips the deploy.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
