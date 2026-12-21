@@ -287,6 +287,15 @@ wrangler d1 migrations apply aurora-stats --remote
 npm run deploy
 ```
 
+### Automatic deployment
+
+Merging changes to `main` (under `src/`, `migrations/`, `wrangler.jsonc`, `package*.json`, or `.github/workflows/deploy.yml`) or triggering `Deploy` via `workflow_dispatch` on `main` runs `.github/workflows/deploy.yml` in the `production` GitHub environment. It executes `npm run check`, applies remote D1 migrations, deploys the Worker, and verifies `/health` and `/v1/public/stats`.
+
+Before enabling automatic deploys:
+- Create a protected `production` GitHub environment restricted to `main` with Core required reviewers.
+- Store `CLOUDFLARE_API_TOKEN` (Cloudflare **Edit Cloudflare Workers** template plus **D1:Edit**, scoped to this account and the `aurorasilicon.org` zone) and `CLOUDFLARE_ACCOUNT_ID` as **`production` environment secrets** rather than repository secrets.
+- With required reviewers enabled, each matching push to `main` waits for environment approval before running migrations and deploying.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
