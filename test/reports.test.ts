@@ -97,12 +97,13 @@ let db: SqliteD1;
 let env: Env;
 beforeEach(() => {
   db = new SqliteD1();
-  env = { REPORTS_DB: db as unknown as D1Database } as Env;
+  const TELEMETRY_BUCKET = { list: async () => ({ objects: [], truncated: false }) } as unknown as R2Bucket;
+  env = { REPORTS_DB: db as unknown as D1Database, TELEMETRY_BUCKET } as Env;
 });
 
 function post(body: unknown, headers: Record<string, string> = {}) {
   return handleRequest(
-    new Request("https://stats.aurorasilicon.org/api/report", {
+    new Request("https://telemetry.aurorasilicon.org/api/report", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -288,19 +289,26 @@ describe("other report types", () => {
 describe("public install summary", () => {
   it("is empty but valid before the first report", async () => {
     const res = await handleRequest(
-      new Request("https://stats.aurorasilicon.org/api/stats"), env);
+      new Request("https://telemetry.aurorasilicon.org/v1/public/stats"), env);
     expect(res.status).toBe(200);
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(await res.json()).toMatchObject({
-      installs: 0, failed: 0, since: null, success_rate: null, median_minutes: null,
-      by_chip: [], daily: [],
+      totals: { events: 0 },
+      install_reports: {
+        installs: 0, failed: 0, since: null, success_rate: null, median_minutes: null, by_chip: [], daily: [],
+      },
     });
+    delete env.REPORTS_DB; // The other public statistics don't depend on it.
+    const without = await handleRequest(new Request("https://telemetry.aurorasilicon.org/v1/public/stats"), env);
+    expect(await without.json()).toMatchObject({ ok: true, totals: { events: 0 }, install_reports: null });
   });
 
   it("publishes from the schedule, and only once 5 new reports hide each other", async () => {
-    const read = async () =>
-      (await handleRequest(new Request("https://stats.aurorasilicon.org/api/stats"), env)).json() as
-        Promise<{ installs: number; generated_at: string; first_boot: { reports: number } }>;
+    const read = async () => {
+      const res = await handleRequest(new Request("https://telemetry.aurorasilicon.org/v1/public/stats"), env);
+      return ((await res.json()) as { install_reports: { installs: number; first_boot: { reports: number } } })
+        .install_reports;
+    };
     const add = async (n: number, report: Report) => {
       for (let i = 0; i < n; i += 1) await recordReport({ ...report, report_id: uuid() }, env);
     };

@@ -125,22 +125,6 @@ async function handleReport(request: Request, env: Env): Promise<Response> {
 }
 
 /** Cached at the edge, so page views do not each read the database. */
-async function handleReportStats(url: URL, env: Env): Promise<Response> {
-  const cache = typeof caches === "undefined" ? undefined : caches.default;
-  const key = new Request(`${url.origin}${url.pathname}`);
-  const hit = await cache?.match(key);
-  if (hit) return hit;
-  const response = new Response(`${JSON.stringify(await publishedStats(env))}\n`, {
-    headers: {
-      ...PUBLIC_CORS_HEADERS,
-      "Cache-Control": "public, max-age=300",
-      "Content-Type": "application/json; charset=utf-8",
-    },
-  });
-  await cache?.put(key, response.clone());
-  return response;
-}
-
 async function requireExportAuth(request: Request, env: Env): Promise<void> {
   const result = await verifyExportAuth(request, env.EXPORT_TOKEN);
   if (result === "ok") {
@@ -305,14 +289,26 @@ function handlePublicPage(method: string): Response {
 }
 
 async function handlePublicStats(url: URL, env: Env): Promise<Response> {
-  const stats = await computePublicStats(url, env);
-  return new Response(`${JSON.stringify(stats)}\n`, {
+  // The website's home page reads this, and computing it lists the bucket.
+  const cache = typeof caches === "undefined" ? undefined : caches.default;
+  const days = parseLimit(url.searchParams.get("days"), 30, 90);
+  const key = new Request(`${url.origin}${url.pathname}?days=${days}`);
+  const hit = await cache?.match(key);
+  if (hit) return hit;
+  const stats = {
+    ...(await computePublicStats(url, env)),
+    // Without its database the rest of this endpoint still works.
+    install_reports: await publishedStats(env).catch(() => null),
+  };
+  const response = new Response(`${JSON.stringify(stats)}\n`, {
     status: 200,
     headers: {
       ...PUBLIC_CORS_HEADERS,
       "Content-Type": "application/json; charset=utf-8",
     },
   });
+  await cache?.put(key, response.clone());
+  return response;
 }
 
 async function handlePublicGpubench(url: URL, env: Env): Promise<Response> {
@@ -400,7 +396,6 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
                 public_stats: "GET /v1/public/stats",
                 public_gpubench: "GET /v1/public/gpubench",
                 report: "POST /api/report",
-                report_stats: "GET /api/stats",
                 admin: "GET /admin",
               },
               limits: {
@@ -436,18 +431,6 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       return method === "HEAD"
         ? new Response(null, { status: 200, headers: PUBLIC_CORS_HEADERS })
         : await handlePublicGpubench(url, env);
-    }
-
-    if (pathname === "/api/stats") {
-      if (method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: PUBLIC_CORS_HEADERS });
-      }
-      if (method !== "GET" && method !== "HEAD") {
-        return methodNotAllowed(["GET", "HEAD", "OPTIONS"]);
-      }
-      return method === "HEAD"
-        ? new Response(null, { status: 200, headers: PUBLIC_CORS_HEADERS })
-        : await handleReportStats(url, env);
     }
 
     if (pathname === "/api/report") {

@@ -12,10 +12,6 @@
     {
       "pattern": "telemetry.aurorasilicon.org",
       "custom_domain": true
-    },
-    {
-      "pattern": "stats.aurorasilicon.org",
-      "custom_domain": true
     }
   ],
   "r2_buckets": [
