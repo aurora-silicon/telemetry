@@ -1,23 +1,39 @@
 # Install statistics and privacy
 
-The Aurora Installer can send one short report after an installation finishes or fails. **It is off unless you turn it on**, and the installer shows you the exact report first. This page covers those install reports. Other opt-in uploads (`gpubench`, `aurora-diag`) are described in the [README](README.md).
+Aurora can send short anonymous reports about installing it and starting it for the first time. **It is off unless you turn it on.** The installer shows you the report first. If the installer didn't ask, Linux asks once after your first sign-in. This page covers those reports. Other opt-in uploads (`gpubench`, `aurora-diag`) are described in the [README](README.md).
+
+There are three reports:
+
+- **Install:** when the installer finishes or fails in macOS.
+- **First boot:** once, when Linux first reaches the desktop, or doesn't.
+- **Error:** when a step of the first-boot setup fails.
 
 ## What is sent
 
 | Field | Example | Why |
 | --- | --- | --- |
-| `schema` | `1` | Report format |
-| `report_id` | random UUID | Stops a retry being counted twice. New for every attempt, not derived from your Mac |
-| `outcome` | `completed` or `failed` | Success rate |
-| `failed_phase` | `making_room` | Only on failure: which step stopped. Never an error message or log |
-| `installer`, `channel`, `release` | `0.2.0`, `rc`, `1797819938` | Which installer and which published release. The release number is the same for everyone and tells us the Stage 1 and Stage 2 versions |
-| `profile` | `fedora-gnome` | Distribution and desktop |
+| **Every report** | | |
+| `type`, `schema` | `install`, `1` | Report format |
+| `report_id` | random UUID | Stops a retry being counted twice. New for every report, not derived from your Mac, and not shared between reports, so they can't be linked |
+| `distro`, `desktop` | `fedora`, `gnome` | What people install |
 | `model`, `chip` | `Mac16,7`, `M4 Pro` | Which Macs to test. Shared by every Mac of that model |
+| `channel` | `rc` | Which release channel |
+| **Install** | | |
+| `outcome`, `failed_phase` | `failed`, `making_room` | Success rate, and which step stopped. Never an error message or log |
+| `mode` | `alongside` | Made room next to another system, used free space, reinstalled, or only updated the boot loader |
+| `encrypted` | `true` | Whether you chose disk encryption. Also in the first-boot report |
+| `installer`, `release` | `0.2.0`, `1797819938` | Which installer and which published release. The same for everyone who installs that release |
 | `macos` | `27.2` | Version only, no build number |
 | `disk_gb` | `200` | Space you gave Linux, rounded to 10 GB |
 | `seconds`, `phase_seconds` | `540` | How long it took, rounded to 10 seconds |
+| **First boot and error** | | |
+| `stage1`, `stage2`, `uboot` | `1.0.0b23`, `2026.07-20261220` | Finds Macs with out-of-date boot software. A private build only says `custom` |
+| `stub_firmware`, `system_firmware` | `27.2` | Apple firmware versions Linux started with |
+| `result`, `seconds` | `desktop`, `30` | Whether Linux reached the desktop, and how long it took to start, rounded to 10 seconds. First boot only |
+| `failed_units` | `0` | How many system services failed, never which. First boot only |
+| `setup_failures`, `step` | `disk` | Which setup step failed, from a fixed list |
 
-"Completed" means the installer finished its work in macOS. It does not know whether you finished the Recovery step or started Linux.
+A completed install report means the installer finished its work in macOS. It does not know whether you finished the Recovery step.
 
 ## What is never sent
 
@@ -25,7 +41,7 @@ Serial number, ECID, UDID, MAC addresses, host name, user name, disk or volume n
 
 ## What we keep
 
-- **Counters, not reports.** A report adds one to a set of counters ("M4 Pro, December: 41") and is then discarded. Totals are kept by day; everything else is kept by month.
+- **Counters, not reports.** A report adds one to a set of counters ("M4 Pro, December: 41") and is then discarded. A few counters combine fields: chip with distribution and desktop, and the three boot software versions. Install totals are kept by day; everything else is kept by month.
 - **The random report ID, for about 7 days**, so a retry is not counted twice. It is stored apart from the counters, with only the day it arrived, and then deleted.
 - **No IP addresses.** Your connection passes through Cloudflare, which sees your IP address as it does for any website. Our code uses it only in memory, as a salted hash that changes daily, to limit abuse. We do not log or store it.
 
@@ -33,6 +49,10 @@ Because no report is kept, we cannot look up, export or delete one person's repo
 
 ## What is public
 
-[Install statistics](https://aurorasilicon.org/stats/) shows totals. Any group with fewer than 5 installs is shown as "Other". Rates and medians appear only after 20 reports.
+[Install statistics](https://aurorasilicon.org/stats/) shows totals. In the breakdowns, any group with fewer than 5 reports is shown as "Other". The overall and daily totals are exact, even when they are small. New totals come out once a day, and only when at least 5 new reports have arrived since the last ones (counted separately for installs and first starts), so that comparing two copies doesn't show what one person installed. Rates and medians appear only after 20 reports.
+
+## Changing your mind
+
+The installer's choice covers that installation and its first boot. After the first-boot report, nothing more is sent. To stop it before then, run `sudo /usr/lib/aurora/aurora-install-report decline`.
 
 Questions: open an issue in [this repository](https://github.com/aurora-silicon/telemetry/issues).

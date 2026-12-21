@@ -148,21 +148,29 @@ aurora-diag device-report \
       --data-binary @-
 ```
 
-### `POST /v1/installs`
+### `POST /api/report`
 
-One strict report per installation attempt from `aurora-installer`. [PRIVACY.md](PRIVACY.md) lists every field. Unlike `/v1/events`, every field is an allowlist or a tight pattern, an unknown field refuses the report, and the report itself is never stored: it increments counters in D1 and is discarded. Returns `201` when counted, `200` for a repeated `report_id`. Limits: 4 KiB, 5 requests / 60s per client.
+Anonymous, opt-in reports about installing Aurora and starting it for the first time. `type` picks the report:
+
+| `type` | Sent by | When |
+| --- | --- | --- |
+| `install` | `aurora-installer` | An installation finishes or fails in macOS |
+| `firstboot` | `aurora-install-report` (`aurora-platform`) | Linux first reaches the desktop or console, or doesn't |
+| `error` | `aurora-install-report` | A step of the first-boot setup fails |
+
+[PRIVACY.md](PRIVACY.md) lists every field. Unlike `/v1/events`, every field is an allowlist or a tight pattern, an unknown field refuses the report, and the report itself is never stored: it increments counters in D1 and is discarded. Returns `201` when counted, `200` for a repeated `report_id`. Limits: 4 KiB, 10 requests / 60s per client.
 
 ```sh
-curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/installs \
+curl -fsS -X POST https://telemetry.aurorasilicon.org/api/report \
   -H 'Content-Type: application/json' \
-  -d '{"schema":1,"report_id":"'"$(uuidgen | tr A-Z a-z)"'","outcome":"completed","installer":"0.2.0","channel":"rc","release":1797819938,"profile":"fedora-gnome","model":"Mac16,7","chip":"M4 Pro","macos":"27.2","disk_gb":200,"seconds":540,"phase_seconds":{"copying":300}}'
+  -d '{"type":"install","schema":1,"report_id":"'"$(uuidgen | tr A-Z a-z)"'","outcome":"completed","mode":"alongside","encrypted":true,"installer":"0.2.0","channel":"rc","release":1797819938,"distro":"fedora","desktop":"gnome","model":"Mac16,7","chip":"M4 Pro","macos":"27.2","disk_gb":200,"seconds":540,"phase_seconds":{"copying":300}}'
 ```
 
 This counts as a real install, so use `wrangler dev` for testing.
 
-### `GET /v1/public/installs`
+### Install totals
 
-Public totals for the website (CORS-enabled, cached 5 minutes): installs, failures, success rate, median time, counts by chip, model, distribution, desktop, channel and macOS version, and 180 days of daily totals. Groups under 5 are merged into `other`; rates and medians are `null` below 20 reports. The counts come from unauthenticated opt-in reports, so treat them as indicative.
+`GET /v1/public/stats` returns them as `install_reports` for the website, or `null` if the database isn't set up. The daily schedule (03:17 UTC) publishes them, installs and first boots separately, once each has 5 new reports, so comparing two copies doesn't expose one report. They hold: installs, failures, success rate and median time; counts by chip, model, distribution, desktop, all three together, channel, install mode, encryption and macOS version; 180 days of daily totals; and under `first_boot` the share that reached the desktop, start time and the Stage 1, Stage 2, U-Boot and firmware versions in use. Groups under 5 are merged into `other`; rates and medians are `null` below 20 reports. The counts come from unauthenticated opt-in reports, so treat them as indicative.
 
 ## Storage Layout (Private R2)
 
@@ -189,7 +197,7 @@ Stored object shape:
 
 Visiting `https://telemetry.aurorasilicon.org/` in a browser (`Accept: text/html`) serves a public transparency dashboard displaying strictly aggregated, opt-in statistics — never raw events, event IDs, or personal identifiers:
 
-- `GET /v1/public/stats?days=30` — aggregated totals, daily submission counts, installer profile counts, per-board `aurora-diag` qualification counts, and `gpubench` device counts (CORS-enabled, cached 60s).
+- `GET /v1/public/stats?days=30` — aggregated totals, daily submission counts, installer profile counts, per-board `aurora-diag` qualification counts, `gpubench` device counts, and `install_reports` (CORS-enabled, cached 60s).
 - `GET /v1/public/gpubench?limit=35` — sanitized crowdsourced `gpubench` device/OS/API summaries and median primary benchmark highlights consumed by `https://gpu.aurorasilicon.org` (CORS-enabled, cached 60s). Each median combines only rows with the same test, primary metric, unit and preferred direction within a device/OS/API group. The feed selects the newest uploads across up to five R2 pages. When `list_truncated` is true, totals and recent runs cover only the scanned pages.
 
 Clients requesting JSON (`Accept: application/json` or `curl`) at `GET /` continue to receive the JSON service metadata document.
@@ -270,10 +278,10 @@ wrangler r2 bucket create aurora-telemetry
 openssl rand -hex 32 | wrangler secret put EXPORT_TOKEN
 openssl rand -hex 32 | wrangler secret put RATE_LIMIT_SALT
 
-# 3. Create the install counters database, then add the printed database_id
+# 3. Create the report counters database, then add the printed database_id
 #    next to database_name in wrangler.jsonc
-wrangler d1 create aurora-installs
-wrangler d1 migrations apply aurora-installs --remote
+wrangler d1 create aurora-stats
+wrangler d1 migrations apply aurora-stats --remote
 
 # 4. Deploy the Worker and bind telemetry.aurorasilicon.org
 npm run deploy
