@@ -31,8 +31,8 @@
   // From the Cloudflare Access application (README, "Developer access").
   // Identifiers, not secrets. While empty, /v1/admin/stats answers 503.
   "vars": {
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": ""
+    "ACCESS_TEAM_DOMAIN": "restless-heart-3034.cloudflareaccess.com",
+    "ACCESS_AUD": "fccd688b723c698e888aed36638cedf0309cf8dcd6b1836d02061affb81ba1fd"
   },
   "triggers": {
     "crons": ["17 3 * * *"]
