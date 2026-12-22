@@ -19,6 +19,22 @@ function toHex(bytes: Uint8Array): string {
 }
 
 /**
+ * The address a client is counted by. One IPv6 connection usually has a whole
+ * /64 network of addresses, so only the network part identifies it.
+ */
+function clientAddress(ip: string): string {
+  if (!ip.includes(":") || ip.includes(".")) return ip;
+  const [head = "", tail] = ip.split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const last = tail ? tail.split(":") : [];
+    while (groups.length + last.length < 8) groups.push("0");
+    groups.push(...last);
+  }
+  return `${groups.slice(0, 4).map((group) => Number.parseInt(group, 16).toString(16)).join(":")}::/64`;
+}
+
+/**
  * Derive an opaque, daily-rotating keyed hash of the client IP purely for
  * ephemeral edge rate limiting. The raw IP is never logged or persisted.
  */
@@ -28,7 +44,7 @@ export async function deriveClientRateLimitKey(
   scope: string,
   now = new Date(),
 ): Promise<string> {
-  const clientIp = request.headers.get("cf-connecting-ip") ?? "anonymous";
+  const clientIp = clientAddress(request.headers.get("cf-connecting-ip") ?? "anonymous");
   const utcDay = now.toISOString().slice(0, 10);
   const encoder = new TextEncoder();
 

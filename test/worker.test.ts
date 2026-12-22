@@ -476,6 +476,32 @@ describe("aurora-telemetry worker", () => {
     expect(limited.headers.get("retry-after")).toBe("60");
   });
 
+  it("counts one IPv6 network as one client", async () => {
+    const { env } = makeEnv({ CLIENT_RATE_LIMIT: new MemoryRateLimiter(2) });
+    const from = async (address: string) =>
+      (await handleRequest(
+        new Request("https://telemetry.aurorasilicon.org/v1/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "CF-Connecting-IP": address },
+          body: JSON.stringify({ type: "gpubench", data: { ok: true } }),
+        }),
+        env,
+      )).status;
+
+    expect(await from("2001:db8:1:2::1")).toBe(201);
+    expect(await from("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe(201);
+    expect(await from("2001:db8:1:2:3::")).toBe(429);
+    expect(await from("2001:db8:1:3::1")).toBe(201);
+    expect(await from("2001:db8::1")).toBe(201);
+    expect(await from("2001:db8:0:0:5::1")).toBe(201);
+    expect(await from("2001:db8::2")).toBe(429);
+    // IPv4 addresses stay separate.
+    expect(await from("198.51.100.10")).toBe(201);
+    expect(await from("198.51.100.11")).toBe(201);
+    expect(await from("198.51.100.10")).toBe(201);
+    expect(await from("198.51.100.10")).toBe(429);
+  });
+
   it("protects private export endpoints and supports listing, object fetch, and NDJSON", async () => {
     const { env } = makeEnv();
     const authHeader = {
