@@ -43,15 +43,16 @@ Serial number, ECID, UDID, MAC addresses, host name, user name, disk or volume n
 
 - **Counters, not reports.** A report adds one to a set of counters ("M4 Pro, December: 41") and is then discarded. A few counters combine fields: chip with distribution and desktop, and the three boot software versions. Install totals are kept by day; everything else is kept by month.
 - **The random report ID, for about 7 days**, so a retry is not counted twice. It is stored apart from the counters, with only the day it arrived, and then deleted.
+- **Database history, for up to 30 days.** Cloudflare keeps the recent history of our database so that it can be restored after a mistake. Until it expires, the people who manage our Cloudflare account could restore an earlier state, including deleted report IDs, and see which counters changed at a given time.
 - **No IP addresses.** Your connection passes through Cloudflare, which sees your IP address as it does for any website. Our code uses it only in memory, as a salted hash that changes daily, to limit abuse. We do not log or store it.
 
-Because no report is kept, we cannot look up, export or delete one person's report.
+Because we keep no reports, we cannot look up, export or delete one person's report.
 
 ## What is public
 
 [Install statistics](https://aurorasilicon.org/stats/) shows totals. In the breakdowns, any group with fewer than 5 reports is shown as "Other". The overall and daily totals are exact, even when they are small. New totals come out once a day, and only when at least 5 new reports have arrived since the last ones (counted separately for installs and first starts), so that comparing two copies doesn't show what one person installed. Rates and medians appear only after 20 reports.
 
-Aurora Silicon's core developers can sign in to see the same counters live and without the group minimum. They see totals only, never a report, its ID, an IP address or a time finer than the day.
+Aurora Silicon's core developers can sign in to see the same counters live and without the group minimum. The page shows totals only, never a report, its ID, an IP address or a time finer than the day. While there are few reports, a small group or a change between two visits can still show what a single report said, though not who sent it.
 
 ## Changing your mind
 
