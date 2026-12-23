@@ -20,6 +20,7 @@ There are three reports:
 | `channel` | `rc` | Which release channel |
 | **Install** | | |
 | `outcome`, `failed_phase` | `failed`, `making_room` | Success rate, and which step stopped. Never an error message or log |
+| `failed_reason` | `source_owner` | Only if it failed: why, as one word from a [fixed list](src/reports.ts), such as `network_unavailable`. Older installers don't send it |
 | `mode` | `alongside` | Made room next to another system, used free space, reinstalled, or only updated the boot loader |
 | `encrypted` | `true` | Whether you chose disk encryption. Also in the first-boot report |
 | `installer`, `release` | `0.2.0`, `1797819938` | Which installer and which published release. The same for everyone who installs that release |
