@@ -2,7 +2,7 @@
 
 Minimal, privacy-preserving JSON telemetry collector for Aurora Silicon, deployed on Cloudflare Workers with private Cloudflare R2 storage at `https://telemetry.aurorasilicon.org`.
 
-Clients only submit data on explicit user opt-in (for example, submitting a `gpubench` score record, an `aurora-diag` device qualification report, or opting in during `aurora-installer`). Events are stored privately in R2 so maintainers can export them to local disk for offline analysis.
+Clients only submit data on explicit user opt-in. `gpubench` records and `aurora-diag` device qualification reports are events, stored privately in R2 so maintainers can export them to local disk for offline analysis. A report about an installation is only counted (see [`POST /api/report`](#post-apireport)).
 
 ## Privacy & Design Guarantees
 
@@ -39,7 +39,7 @@ Ingests a single JSON telemetry event with a loose `data` schema.
 {
   "type": "gpubench",
   "schema_version": 1,
-  "source": "gpubench/cli",
+  "source": "gpubench/upload",
   "data": { ... }
 }
 ```
@@ -86,66 +86,23 @@ Unknown top-level keys are rejected (`400`) so typos fail fast and custom fields
 }
 ```
 
-## Example `curl` Submissions
+**Sending events**
 
-### Submit a `gpubench` event
+Share real results with the tools. They ask first, can show what they will send, and take out personal data such as the host name and home paths. A raw file posted by hand skips all of that.
+
+| `type` | Look first | Send |
+| --- | --- | --- |
+| `gpubench` | `tools/upload.py --last --dry-run --print-json` | `tools/upload.py --last` |
+| `device-qualification` | `aurora-diag status --upload-dry-run` | `aurora-diag status --upload` |
+
+The `gpubench` commands run in a checkout of [gpubench](https://github.com/aurora-silicon/gpubench) and use its last `tools/bench.sh` run.
+
+To try the API itself, use `npm run dev`. An event sent to production is stored and counts in the public statistics.
 
 ```sh
-curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/events \
+curl -fsS -X POST http://localhost:8787/v1/events \
   -H 'Content-Type: application/json' \
-  -d '{
-    "type": "gpubench",
-    "schema_version": 1,
-    "source": "gpubench/cli",
-    "data": {
-      "device": "m5-pro",
-      "os": "linux",
-      "kernel": "7.3.0-aurora",
-      "mesa": "aurora-wip",
-      "api": "vulkan",
-      "results": [
-        {"test": "core-a.submit", "median_us": 18.4, "status": "ok"}
-      ]
-    }
-  }'
-```
-
-For large `gpubench` records, you can compress on the fly:
-
-```sh
-jq -c '{type: "gpubench", schema_version: 1, source: "gpubench/cli", data: .}' record.json \
-  | gzip -c \
-  | curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/events \
-      -H 'Content-Type: application/json' \
-      -H 'Content-Encoding: gzip' \
-      --data-binary @-
-```
-
-### Submit an opt-in `installer` event
-
-```sh
-curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/events \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "type": "installer",
-    "schema_version": 1,
-    "data": {
-      "profile": "fedora-gnome",
-      "stage": "recovery_handoff"
-    }
-  }'
-```
-
-### Submit a `device-qualification` report from `aurora-diag`
-
-`aurora-diag device-report` emits a board qualification JSON report (without uploading automatically). Users who choose to share it can wrap and submit it explicitly:
-
-```sh
-aurora-diag device-report \
-  | jq -c '{type: "device-qualification", schema_version: 1, source: "aurora-diag", data: .}' \
-  | curl -fsS -X POST https://telemetry.aurorasilicon.org/v1/events \
-      -H 'Content-Type: application/json' \
-      --data-binary @-
+  -d '{"type":"gpubench","schema_version":1,"source":"gpubench/upload","data":{"device":"test","os":"linux","api":"vulkan","summary":{"total":1,"ok":1,"skip":0,"fail":0}}}'
 ```
 
 ### `POST /api/report`
@@ -188,7 +145,7 @@ Stored object shape:
   "received_at": "2026-12-13T06:45:00.123Z",
   "type": "gpubench",
   "schema_version": 1,
-  "source": "gpubench/cli",
+  "source": "gpubench/upload",
   "data": { ... }
 }
 ```
