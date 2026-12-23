@@ -163,7 +163,7 @@ function system(raw: Record<string, unknown>): System & { schema: 1; report_id: 
  * anything else in its version says `custom`: a private build's name or
  * commit could point at a person.
  */
-const AURA = /^(\d{1,2}\.\d{1,2}\.\d{1,2}(b\d{1,3})?(\+\d{1,4})?|custom|unknown)$/;
+const AURA = /^(\d{1,2}\.\d{1,2}\.\d{1,2}(b\d{1,3}(\.\d{1,2})?)?(\+\d{1,4})?|custom|unknown)$/;
 const UBOOT = /^(20\d{2}\.\d{2}(-20\d{6})?|custom|unknown)$/;
 const APPLE = /^(\d{2}(\.\d{1,2}){0,2}|unknown)$/;
 const BOOT_FIELDS = "stage1 stage2 uboot stub_firmware system_firmware";
