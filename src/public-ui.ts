@@ -221,9 +221,10 @@ export const PUBLIC_HTML = `<!doctype html>
 
     <div class="banner">
       <strong>100% opt-in, zero personal identifiers.</strong>
-      Aurora Silicon tools never submit telemetry automatically. When you choose to share an installer profile,
-      an <code>aurora-diag</code> device qualification snapshot, or a <code>gpubench</code> run, this service
+      Aurora Silicon tools never submit telemetry automatically. When you choose to share
+      an <code>aurora-diag</code> device qualification snapshot or a <code>gpubench</code> run, this service
       stores only the validated JSON payload — never your IP address, User-Agent, cookies, or hostnames.
+      An install report is only counted (<a href="https://github.com/aurora-silicon/telemetry/blob/main/PRIVACY.md">details</a>).
       Only aggregate statistics are shown publicly here.
     </div>
 
@@ -245,7 +246,7 @@ export const PUBLIC_HTML = `<!doctype html>
 
     <section class="grid-2-eq">
       <div class="card">
-        <h2>Installer Opt-Ins <span id="inst-sub">installer</span></h2>
+        <h2>Installs by Distribution <span><a href="https://aurorasilicon.org/stats/">View on aurorasilicon.org →</a></span></h2>
         <div id="inst-bars" class="bar-list"></div>
       </div>
       <div class="card">
@@ -425,11 +426,13 @@ export const PUBLIC_HTML = `<!doctype html>
           if (!data.ok) throw new Error("Failed to load stats");
 
           const typeCounts = Object.fromEntries((data.by_type || []).map((t) => [t.type, t.count]));
+          // Null when the service has no database for them.
+          const installs = data.install_reports;
           const kpis = $("kpis");
           clear(kpis);
           const cards = [
             { label: "Total Opt-In Events", value: data.totals.events.toLocaleString(), sub: data.totals.last_7d + " in last 7d" },
-            { label: "Installer Opt-Ins", value: (typeCounts.installer || 0).toLocaleString(), sub: "profile shares" },
+            { label: "Reported Installs", value: installs ? installs.installs.toLocaleString() : "—", sub: "new totals once a day" },
             { label: "Device Reports", value: (typeCounts["device-qualification"] || 0).toLocaleString(), sub: (data.device_qualification.boards || []).length + " board(s) seen" },
             { label: "GPU Bench Runs", value: (typeCounts.gpubench || 0).toLocaleString(), sub: Object.keys(data.gpubench.by_device || {}).length + " device(s)" },
             { label: "Last 24 Hours", value: data.totals.last_24h.toLocaleString(), sub: data.totals.latest_at ? "latest " + data.totals.latest_at.slice(0, 10) : "waiting for reports" },
@@ -457,14 +460,11 @@ export const PUBLIC_HTML = `<!doctype html>
             "No events submitted yet."
           );
 
-          $("inst-sub").textContent = data.installer.sampled + " sampled";
           renderBars(
             $("inst-bars"),
-            Object.entries(data.installer.by_profile || {})
-              .sort((a, b) => b[1] - a[1])
-              .map(([k, v]) => ({ label: k, value: v, right: String(v) })),
+            (installs ? installs.by_distro : []).map((g) => ({ label: g.value, value: g.count, right: String(g.count) })),
             () => "#34d399",
-            "No opt-in installer reports yet."
+            "No install totals published yet."
           );
 
           renderBars(
