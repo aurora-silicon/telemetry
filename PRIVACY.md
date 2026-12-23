@@ -49,7 +49,7 @@ Because no report is kept, we cannot look up, export or delete one person's repo
 
 ## What stays on your Mac
 
-If you share the install report, the installer saves its values in its own folder in your macOS account while the installation runs. An installation that continues after a restart then still sends one report. The installer deletes them when it sends the report, or the next time you open it and no installation is waiting to continue.
+If you turned sharing on, or haven't decided yet, the installer saves the report's values in its own folder in your macOS account while the installation runs. An installation that continues after a restart can then still send one report, if you agree. The installer deletes the values when it sends the report, when it asks you at the end, or the next time you open it and no installation is waiting to continue. If you choose **Share** after a failure and the installation can still continue, it keeps them until the installation ends.
 
 ## What is public
 
