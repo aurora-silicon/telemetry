@@ -7,6 +7,7 @@ import {
   computePublicStats,
   forgetReportIds,
   type ErrorReport,
+  FAILURE_REASONS,
   type FirstBootReport,
   type InstallReport,
   publishStats,
@@ -123,6 +124,9 @@ describe("install report validation", () => {
     expect(validateReport(base)).toEqual(base);
     const failed = { ...base, outcome: "failed", failed_phase: "copying" };
     expect(validateReport(failed)).toEqual(failed);
+    for (const failed_reason of FAILURE_REASONS) {
+      expect(validateReport({ ...failed, failed_reason })).toEqual({ ...failed, failed_reason });
+    }
   });
 
   it("takes encryption with every mode but a boot loader update", () => {
@@ -155,6 +159,10 @@ describe("install report validation", () => {
     ["developer version", { installer: "0.2.0-sam" }],
     ["non-random ID", { report_id: "00000000-0000-1000-8000-000000000000" }],
     ["phase on success", { failed_phase: "copying" }],
+    ["reason on success", { failed_reason: "source_owner" }],
+    ["unknown reason", { outcome: "failed", failed_phase: "copying", failed_reason: "sams_disk" }],
+    ["text for a reason", { outcome: "failed", failed_phase: "copying", failed_reason: "/Users/sam full" }],
+    ["reason without phase", { outcome: "failed", failed_reason: "source_owner" }],
     ["failure without phase", { outcome: "failed" }],
     ["failure with an error message", { outcome: "failed", failed_phase: "disk /Users/sam full" }],
   ])("refuses %s", (_name, change) => {
@@ -251,6 +259,20 @@ describe("install counters", () => {
     const res = await post({ ...base, model: "secret-value" });
     expect(res.status).toBe(400);
     expect(await res.text()).not.toContain("secret-value");
+  });
+});
+
+describe("failure reasons", () => {
+  it("shows them to developers, and never in public", async () => {
+    const failed = { ...base, outcome: "failed", failed_phase: "getting_ready" } as InstallReport;
+    for (let i = 0; i < 6; i += 1) {
+      await recordReport({ ...failed, report_id: uuid(), failed_reason: "source_owner" as const }, env);
+    }
+    await recordReport({ ...failed, report_id: uuid() }, env); // An older installer.
+    const live = await computeLiveStats(env);
+    expect(live.failed).toBe(7);
+    expect(live.details["failed.reason"]).toEqual([{ value: "source_owner", count: 6 }]);
+    expect(JSON.stringify(await computePublicStats(env))).not.toContain("source_owner");
   });
 });
 

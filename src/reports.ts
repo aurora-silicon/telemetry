@@ -17,6 +17,27 @@ export const INSTALL_PHASES = [
 ] as const;
 type InstallPhase = (typeof INSTALL_PHASES)[number];
 
+/**
+ * Why an installation stopped. The same list as `InstallStatsFailureReason`
+ * in aurora-installer: a word added there has to be accepted here first.
+ */
+export const FAILURE_REASONS = [
+  // What the installer's helper knows about the failure.
+  "approved_space_changed", "disk_layout_changed", "device_unsupported", "plan_integrity",
+  "firmware_preparation", "recovery_preparation", "macos_update_required", "network_unavailable",
+  "start_over_required", "macos_space_required", "reinstall_required", "boot_loader_update_refused",
+  "peripheral_inputs", "apfs_verification_failed", "apfs_resize_failed", "earlier_installation_present",
+  // Stopped before the helper started, or cut short by a restart.
+  "download", "handoff", "interrupted",
+  // Otherwise, the check it was on before the first disk change.
+  "credential_validation", "helper_import", "recovery_template", "restore_helper_check", "source_owner",
+  "owner_device", "owner_snapshot", "owner_resolve", "owner_recheck", "payload_preflight",
+  "apfs_preflight", "stub_files_preflight", "os_partitions_preflight", "payload_images_preflight",
+  "esp_files_preflight", "finishing_preflight",
+  "other",
+] as const;
+type FailureReason = (typeof FAILURE_REASONS)[number];
+
 /** Steps of the setup that runs the first time Linux starts. */
 export const SETUP_STEPS = [
   "prepare",
@@ -59,6 +80,8 @@ export interface InstallReport extends System {
   report_id: string;
   outcome: "completed" | "failed";
   failed_phase?: InstallPhase;
+  /** Older installers name only the phase. */
+  failed_reason?: FailureReason;
   mode: (typeof MODES)[number];
   /** Absent for `boot_update`, which leaves the disk as it is. */
   encrypted?: boolean;
@@ -184,9 +207,10 @@ function optionalChannel(raw: Record<string, unknown>) {
 
 function installReport(raw: Record<string, unknown>): InstallReport {
   onlyFields(raw,
-    "outcome failed_phase mode encrypted installer channel release macos disk_gb seconds phase_seconds");
+    "outcome failed_phase failed_reason mode encrypted installer channel release macos disk_gb seconds phase_seconds");
   const outcome = oneOf(raw, "outcome", ["completed", "failed"]);
   if (outcome === "completed" && raw["failed_phase"] !== undefined) bad("failed_phase");
+  if (outcome === "completed" && raw["failed_reason"] !== undefined) bad("failed_reason");
   const mode = oneOf(raw, "mode", MODES);
   if (mode === "boot_update" && raw["encrypted"] !== undefined) bad("encrypted");
   const release = raw["release"];
@@ -205,6 +229,9 @@ function installReport(raw: Record<string, unknown>): InstallReport {
     ...system(raw),
     outcome,
     ...(outcome === "failed" ? { failed_phase: oneOf(raw, "failed_phase", INSTALL_PHASES) } : {}),
+    ...(raw["failed_reason"] === undefined
+      ? {}
+      : { failed_reason: oneOf(raw, "failed_reason", FAILURE_REASONS) }),
     mode,
     ...(mode === "boot_update" ? {} : { encrypted: flag(raw, "encrypted") }),
     installer: text(raw, "installer", /^\d{1,3}\.\d{1,3}\.\d{1,3}$/),
@@ -302,7 +329,7 @@ export function countersFor(report: Report, now: Date): Array<[string, string, s
       system: systemKey(report), model: report.model, mode: report.mode,
       encrypted: String(report.encrypted), channel: report.channel, macos: report.macos,
       installer: report.installer, release: report.release, disk_gb: report.disk_gb,
-      seconds: report.seconds, phase: report.failed_phase,
+      seconds: report.seconds, phase: report.failed_phase, reason: report.failed_reason,
     }),
     ...monthly(`${o}.phase_seconds`, report.phase_seconds),
   ];
@@ -432,7 +459,7 @@ const LIVE: Minimums = { group: 1, sample: 1 };
 
 /** More counters for developers: what fails where, and on which build. */
 const LIVE_DIMS = [
-  "failed.system", "failed.model", "failed.channel", "failed.macos", "failed.mode",
+  "failed.reason", "failed.system", "failed.model", "failed.channel", "failed.macos", "failed.mode",
   "completed.installer", "failed.installer", "completed.release", "failed.release",
   "boot.system", "boot.channel", "boot.failed_units", "boot.setup_failure",
   "error.system", "error.channel", "error.stage2",
