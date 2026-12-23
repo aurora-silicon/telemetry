@@ -152,6 +152,12 @@ function makeEnv(overrides: Partial<Env> = {}): {
   return { env, bucket, clientLimiter, locationLimiter };
 }
 
+async function getSignedIn(env: Env, path: string): Promise<any> {
+  const headers = { Authorization: `Bearer ${env.EXPORT_TOKEN}` };
+  const res = await handleRequest(new Request(`https://telemetry.aurorasilicon.org${path}`, { headers }), env);
+  return res.json();
+}
+
 describe("aurora-telemetry worker", () => {
   it("serves health and service metadata without exposing stored data", async () => {
     const { env } = makeEnv();
@@ -887,12 +893,12 @@ describe("aurora-telemetry worker", () => {
       row("draw", "small:time", 9, "ms"),
     ];
     const prefix = "events/gpubench/2026-12-13/";
-    for (const [name, device, os, rows] of [
-      ["a", "gpu|pro", "linux", results],
-      ["b", "gpu|pro", "linux", [row("draw:small", "time", 4, "ms")]],
-      ["c", "gpu", "pro|linux", [row("draw:small", "time", 12, "ms")]],
+    for (const [name, os, api, rows] of [
+      ["a", "linux|gl", "zink", results],
+      ["b", "linux|gl", "zink", [row("draw:small", "time", 4, "ms")]],
+      ["c", "linux", "gl|zink", [row("draw:small", "time", 12, "ms")]],
     ] as const) {
-      await bucket.put(prefix + name + ".json", JSON.stringify({ data: { device, os, results: rows } }));
+      await bucket.put(prefix + name + ".json", JSON.stringify({ data: { device: "m5-pro", os, api, results: rows } }));
     }
 
     const res = await handleRequest(
@@ -902,7 +908,7 @@ describe("aurora-telemetry worker", () => {
     expect(await res.json()).toMatchObject({
       groups: [
         {
-          device: "gpu|pro", os: "linux", submissions: 2,
+          device: "m5-pro", os: "linux|gl", api: "zink", submissions: 2,
           highlights: [
             { test: "draw:small", metric: "time", unit: "ms", better: "lower", median: 3, samples: 2 },
             { unit: "us", median: 2000, samples: 1 },
@@ -910,9 +916,98 @@ describe("aurora-telemetry worker", () => {
             { test: "draw", metric: "small:time", median: 9, samples: 1 },
           ],
         },
-        { device: "gpu", os: "pro|linux", submissions: 1, highlights: [{ median: 12, samples: 1 }] },
+        { device: "m5-pro", os: "linux", api: "gl|zink", submissions: 1, highlights: [{ median: 12, samples: 1 }] },
       ],
     });
+  });
+
+  it("publishes only known gpubench device labels, and shows developers what was sent", async () => {
+    const { env, bucket } = makeEnv();
+    const linux = "Apple M2 (G14G B0)";
+    // [device, GPU name, published label]
+    const uploads: Array<[unknown, unknown, string]> = [
+      ["m2-mini", linux, "m2-mini"],
+      ["m5-pro", "Apple M5 Pro", "m5-pro"],
+      [" J614s ", "Apple M4 Pro", "J614s"],
+      ["anna-macbook", linux, linux],
+      ["Bert's Mac mini", linux, linux],
+      ["<img src=x onerror=alert(1)>", linux, linux],
+      ["m5-pro".repeat(2000), linux, linux],
+      ["", linux, linux],
+      [undefined, linux, linux],
+      ["anna-macbook", undefined, "unknown"],
+      ["anna-macbook", "anna's GPU", "unknown"],
+      [undefined, undefined, "unknown"],
+    ];
+    for (const [device, name] of uploads) {
+      const res = await handleRequest(
+        new Request("https://telemetry.aurorasilicon.org/v1/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "gpubench",
+            data: { device, os: "linux", api: "vulkan", meta: { device, gpu: { name } }, summary: { ok: 1 } },
+          }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(201);
+    }
+    const published = { [linux]: 6, unknown: 3, "m2-mini": 1, "m5-pro": 1, J614s: 1 };
+    // Of the three unknown ones, two have no GPU name and one has a name that is not known.
+    const groups = [[linux, 6], ["unknown", 2], ["J614s", 1], ["m2-mini", 1], ["m5-pro", 1], ["unknown", 1]];
+
+    const feed = await getSignedIn(env, "/v1/public/gpubench");
+    expect(feed.recent_runs.map((run: { device: string }) => run.device).sort())
+      .toEqual(uploads.map(([, , label]) => label).sort());
+    expect(feed.groups.map((group: any) => [group.device, group.submissions])).toEqual(groups);
+    expect(feed.totals).toMatchObject({ submissions: 12, sampled: 12, devices: 6, ok_rows: 12 });
+
+    const stats = await getSignedIn(env, "/v1/public/stats");
+    expect(stats.gpubench).toMatchObject({ sampled: 12, by_device: published });
+    expect(JSON.stringify(stats)).not.toMatch(/anna|Bert|<img/);
+
+    // Stored events and the signed-in view keep the sender's text.
+    const admin = await getSignedIn(env, "/v1/admin/analytics");
+    expect(admin.breakdowns.gpubench.by_device).toMatchObject({ "anna-macbook": 3, "Bert's Mac mini": 1 });
+    const stored = [...bucket.objects.values()].map(({ body }) => JSON.parse(new TextDecoder().decode(body)));
+    expect(stored.map(({ data }) => data.device)).toEqual(uploads.map(([device]) => device));
+  });
+
+  it("never mixes the medians of two GPUs without a known label", async () => {
+    const { env, bucket } = makeEnv();
+    const m1 = "zink Vulkan 1.4(Apple M1 (G13G B1) (AURORA_BOREALIS))";
+    const m5 = "zink Vulkan 1.4(Apple M5 Pro (G17S B1) (AURORA_BOREALIS))";
+    const rtx = "NVIDIA GeForce RTX 5070";
+    const cpu = "llvmpipe (LLVM 21.1.0, 128 bits)";
+    // [API, GPU name, median]. Each GPU has two uploads.
+    const uploads = [
+      ["gl", m1, 100], ["gl", m5, 20], ["vulkan", rtx, 1], ["vulkan", cpu, 1000],
+      ["gl", m1, 102], ["gl", m5, 22], ["vulkan", rtx, 3], ["vulkan", cpu, 1002],
+    ] as const;
+    for (const [i, [api, name, median]] of uploads.entries()) {
+      const metrics = { us: { unit: "us", better: "lower", median } };
+      await bucket.put(`events/gpubench/2026-12-13/${i}.json`, JSON.stringify({
+        type: "gpubench",
+        data: {
+          device: "anna-macbook", os: "linux", api, meta: { gpu: { name } },
+          results: [{ test: "submit.empty", status: "ok", primary: "us", metrics }],
+        },
+      }));
+    }
+
+    const feed = await getSignedIn(env, "/v1/public/gpubench");
+    const row = (group: any) =>
+      [group.device, group.gpu_name, group.submissions, group.highlights[0].median, group.highlights[0].samples];
+    expect(feed.groups.map(row).sort()).toEqual([
+      ["unknown", rtx, 2, 2, 2],
+      ["unknown", cpu, 2, 1001, 2],
+      [m1, m1, 2, 101, 2],
+      [m5, m5, 2, 21, 2],
+    ]);
+    expect(feed.totals.devices).toBe(4);
+    const stats = await getSignedIn(env, "/v1/public/stats");
+    expect(stats.gpubench.by_device).toEqual({ unknown: 4, [m1]: 2, [m5]: 2 });
   });
 
   it("selects the newest gpubench uploads across R2 pages before fetching bodies", async () => {
@@ -920,7 +1015,7 @@ describe("aurora-telemetry worker", () => {
     const prefix = "events/gpubench/2026-12-13/";
     for (let i = 0; i < 1001; i += 1) {
       const key = prefix + String(i).padStart(4, "0") + ".json";
-      await bucket.put(key, JSON.stringify({ data: { device: String(i) } }));
+      await bucket.put(key, JSON.stringify({ data: { kernel: String(i) } }));
       bucket.objects.get(key)!.uploaded = new Date(i === 1 ? 2000 : i);
     }
     await bucket.put("events/installer/2026-12-13/other.json", "{}");
@@ -933,7 +1028,7 @@ describe("aurora-telemetry worker", () => {
     );
     expect(await res.json()).toMatchObject({
       totals: { submissions: 1001, sampled: 2 },
-      recent_runs: [{ device: "1" }, { device: "1000" }],
+      recent_runs: [{ kernel: "1" }, { kernel: "1000" }],
       list_truncated: false,
     });
     expect(get.mock.calls).toEqual([
@@ -950,7 +1045,7 @@ describe("aurora-telemetry worker", () => {
       .mockImplementation((options) => list({ ...options, limit: 1 }));
     for (let i = 0; i < 6; i += 1) {
       const key = `events/gpubench/2026-12-13/${i}.json`;
-      await bucket.put(key, JSON.stringify({ data: { device: String(i) } }));
+      await bucket.put(key, JSON.stringify({ data: { kernel: String(i) } }));
       bucket.objects.get(key)!.uploaded = new Date(0);
     }
     const res = await handleRequest(
@@ -961,7 +1056,7 @@ describe("aurora-telemetry worker", () => {
     );
     expect(await res.json()).toMatchObject({
       totals: { submissions: 5, sampled: 1 },
-      recent_runs: [{ device: "4" }],
+      recent_runs: [{ kernel: "4" }],
       list_truncated: true,
     });
     expect(calls).toHaveBeenCalledTimes(5);

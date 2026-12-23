@@ -1,4 +1,5 @@
 import { computeAnalytics, listEventPages } from "./analytics.js";
+import { publicLabel } from "./labels.js";
 import type { Env, StoredEvent } from "./types.js";
 import { parseLimit } from "./validation.js";
 
@@ -145,7 +146,7 @@ export async function computePublicStats(
   synthUrl.searchParams.set("days", String(days));
   synthUrl.searchParams.set("sample", "35");
 
-  const analytics = await computeAnalytics(synthUrl, env, now);
+  const analytics = await computeAnalytics(synthUrl, env, now, true);
 
   // Hydrate per-board qualification breakdown from sampled device-qualification recent keys
   const boardMap = new Map<string, PublicBoardSummary>();
@@ -312,8 +313,8 @@ export async function computePublicGpubench(
       const driver = asRecord(meta?.["driver"]);
       const gpu = asRecord(meta?.["gpu"]);
 
-      const device =
-        shortStr(data["device"], 48) ?? shortStr(meta?.["device"], 48) ?? "unknown";
+      const device = publicLabel(
+        data["device"], meta?.["device"], gpu?.["name"], driver?.["device_name"]);
       const os =
         shortStr(data["os"], 24) ?? shortStr(meta?.["os"], 24) ?? "unknown";
       const api =
@@ -345,7 +346,9 @@ export async function computePublicGpubench(
         }
       }
 
-      devices.add(device);
+      // Without a label only the GPU tells devices apart. Never mix two GPUs.
+      const deviceKey = JSON.stringify([device, device === "unknown" ? gpuName : null]);
+      devices.add(deviceKey);
       totalOk += ok;
       totalSkip += skip;
       totalFail += fail;
@@ -364,7 +367,7 @@ export async function computePublicGpubench(
         fail,
       });
 
-      const groupKey = JSON.stringify([device, os, api]);
+      const groupKey = JSON.stringify([deviceKey, os, api]);
       let acc = groups.get(groupKey);
       if (!acc) {
         acc = {

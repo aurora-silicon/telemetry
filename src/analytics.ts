@@ -1,3 +1,4 @@
+import { publicLabel } from "./labels.js";
 import type { Env, StoredEvent } from "./types.js";
 import { parseLimit, validateExportPrefix } from "./validation.js";
 
@@ -197,10 +198,12 @@ export async function* listEventPages(bucket: R2Bucket, prefix: string) {
   }
 }
 
+/** `forPublic` gives known labels only. Developers see the device as it was sent. */
 export async function computeAnalytics(
   url: URL,
   env: Env,
-  now = new Date(),
+  now: Date,
+  forPublic: boolean,
 ): Promise<AnalyticsResponse> {
   const typeFilter = url.searchParams.get("type");
   const prefix = validateExportPrefix(typeFilter, null);
@@ -327,7 +330,13 @@ export async function computeAnalytics(
         gpubench.sampled += 1;
         const meta = asRecord(data["meta"]);
         const driver = asRecord(meta?.["driver"]);
-        increment(gpubench.by_device, data["device"] ?? meta?.["device"]);
+        const gpu = asRecord(meta?.["gpu"]);
+        increment(
+          gpubench.by_device,
+          forPublic
+            ? publicLabel(data["device"], meta?.["device"], gpu?.["name"], driver?.["device_name"])
+            : data["device"] ?? meta?.["device"],
+        );
         increment(gpubench.by_os, data["os"] ?? meta?.["os"]);
         increment(gpubench.by_api, data["api"] ?? driver?.["api"]);
 
