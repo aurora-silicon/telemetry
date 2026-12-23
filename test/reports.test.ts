@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  computeLiveStats,
   computePublicStats,
   forgetReportIds,
   type ErrorReport,
@@ -172,6 +173,7 @@ describe("first boot and error validation", () => {
   it.each([
     ["a private build's commit", { stage2: "dev-8785b07e4bf4" }],
     ["a commit in a Stage 1 version", { stage1: "1.0.0b20-179-gb8c198bd" }],
+    ["a commit in a maintenance release", { stage2: "1.0.0b23.1-1-g839d6986" }],
     ["a commit in a U-Boot version", { uboot: "2026.07-g5c0d5fe1a222" }],
     ["unit names", { failed_units: ["sams-backup.service"] }],
     ["unknown step", { setup_failures: ["cryptsetup /dev/nvme0n1p6"] }],
@@ -273,6 +275,16 @@ describe("other report types", () => {
       ],
       setup_errors: [{ value: "disk", count: 5 }],
     });
+  });
+
+  it("counts a maintenance release of the boot loader under its own version", async () => {
+    // Stage 2 in Beta 3: the release itself, and Fedora's build with one more commit.
+    const versions = ["1.0.0b23.1", "1.0.0b23.1+1"];
+    for (const stage2 of versions) {
+      expect((await post({ ...boot, report_id: uuid(), stage2 })).status, stage2).toBe(201);
+    }
+    const { first_boot } = await computeLiveStats(env);
+    expect(first_boot.by_stage2).toEqual(versions.map((value) => ({ value, count: 1 })));
   });
 
   it("keeps a boot loader update out of the install totals", async () => {
