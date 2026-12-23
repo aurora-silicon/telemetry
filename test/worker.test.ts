@@ -1010,6 +1010,40 @@ describe("aurora-telemetry worker", () => {
     expect(stats.gpubench.by_device).toEqual({ unknown: 4, [m1]: 2, [m5]: 2 });
   });
 
+  it("publishes only known board labels of device reports", async () => {
+    const { env, bucket } = makeEnv();
+    const reports = [
+      ["anna-macbook", undefined],
+      ["j714s", undefined],
+      ["j714s", undefined],
+      [undefined, "J614s"],
+      ["anna-macbook", "j704"],
+      ["<b>Bert</b>", undefined],
+    ];
+    for (const [i, [device, board]] of reports.entries()) {
+      const key = `events/device-qualification/2026-12-13/${i}.json`;
+      const results = { [String(device ?? board)]: { Boot: { state: "works" }, "Wi-Fi": { state: "partial" } } };
+      await bucket.put(key, JSON.stringify({ type: "device-qualification", data: { device, board, results } }));
+    }
+
+    const stats = await getSignedIn(env, "/v1/public/stats");
+    expect(stats.device_qualification).toMatchObject({
+      sampled: 6,
+      by_board: { j714s: 2, unknown: 2, J614s: 1, j704: 1 },
+      feature_states: { works: 6, partial: 6 },
+    });
+    const boards = stats.device_qualification.boards;
+    expect(boards).toHaveLength(4);
+    expect(Object.fromEntries(boards.map((row: any) => [row.board, row.reports])))
+      .toEqual({ j714s: 2, unknown: 2, J614s: 1, j704: 1 });
+    // The features are found under the name that was sent.
+    for (const row of boards) expect(row).toMatchObject({ works: 1, partial: 1, broken: 0 });
+    expect(JSON.stringify(stats)).not.toMatch(/anna|Bert/);
+
+    const admin = await getSignedIn(env, "/v1/admin/analytics");
+    expect(admin.breakdowns.device_qualification.by_board).toMatchObject({ "anna-macbook": 2, "<b>Bert</b>": 1 });
+  });
+
   it("selects the newest gpubench uploads across R2 pages before fetching bodies", async () => {
     const { env, bucket } = makeEnv();
     const prefix = "events/gpubench/2026-12-13/";

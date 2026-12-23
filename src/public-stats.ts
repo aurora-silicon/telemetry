@@ -195,13 +195,14 @@ export async function computePublicStats(
         }
       }
 
-      const cur = boardMap.get(board);
+      const label = publicLabel(data["device"], data["board"]);
+      const cur = boardMap.get(label);
       if (cur) {
         cur.reports += 1;
         // Keep latest (objects are iterated newest-first) for works/partial/broken/kernel
       } else {
-        boardMap.set(board, {
-          board,
+        boardMap.set(label, {
+          board: label,
           reports: 1,
           works,
           partial,

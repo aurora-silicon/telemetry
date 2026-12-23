@@ -360,7 +360,10 @@ export async function computeAnalytics(
           (typeof data["device"] === "string" && data["device"]) ||
           (typeof data["board"] === "string" && data["board"]) ||
           "unknown";
-        increment(deviceQualification.by_board, board);
+        increment(
+          deviceQualification.by_board,
+          forPublic ? publicLabel(data["device"], data["board"]) : board,
+        );
         const results = asRecord(data["results"]);
         const boardRows = asRecord(results?.[board]) ?? results;
         if (boardRows) {
