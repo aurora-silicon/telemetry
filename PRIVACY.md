@@ -1,6 +1,6 @@
 # Install statistics and privacy
 
-Aurora can send short anonymous reports about installing it and starting it for the first time. **It is off unless you turn it on.** The installer shows you the report first. If the installer didn't ask, Linux asks once after your first sign-in. This page covers those reports. Other opt-in uploads (`gpubench`, `aurora-diag`) are described in the [README](README.md).
+Aurora can send short anonymous reports about installing it and starting it for the first time. **It is off unless you turn it on.** The installer shows you the report first. If you don't use its switch, it asks once when the installation finishes or fails; closing that question means no. If the installer didn't ask, Linux asks once after your first sign-in. This page covers those reports. Other opt-in uploads (`gpubench`, `aurora-diag`) are described in the [README](README.md).
 
 There are three reports:
 
@@ -61,6 +61,6 @@ Aurora Silicon's core developers can sign in to see the same counters live and w
 
 ## Changing your mind
 
-The installer's choice covers that installation and its first boot. After the first-boot report, nothing more is sent. To stop it before then, run `sudo /usr/lib/aurora/aurora-install-report decline`.
+The installer's switch covers that installation and its first boot. Choosing **Share** at the end instead covers only the installer's own report; Linux then sends nothing. After the first-boot report, nothing more is sent. To stop it before then, run `sudo /usr/lib/aurora/aurora-install-report decline`.
 
 Questions: open an issue in [this repository](https://github.com/aurora-silicon/telemetry/issues).
