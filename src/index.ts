@@ -333,7 +333,7 @@ async function handleAdminAnalytics(
   env: Env,
 ): Promise<Response> {
   await requireExportAuth(request, env);
-  const analytics = await computeAnalytics(url, env);
+  const analytics = await computeAnalytics(url, env, new Date(), false);
   return jsonResponse(analytics);
 }
 

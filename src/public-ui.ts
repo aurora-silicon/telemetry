@@ -251,7 +251,9 @@ export const PUBLIC_HTML = `<!doctype html>
       <div class="card">
         <h2>Crowdsourced GPU Benchmarks <span><a href="https://gpu.aurorasilicon.org">View on gpu.aurorasilicon.org →</a></span></h2>
         <div id="gpu-bars" class="bar-list"></div>
-        <pre>tools/bench.sh --device my-device --upload</pre>
+        <pre># --device names your Mac.
+# Without it, the GPU name is used.
+tools/bench.sh --device m2-mini --upload</pre>
       </div>
     </section>
 

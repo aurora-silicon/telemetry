@@ -67,6 +67,10 @@ const CHANNELS = ["stable", "rc", "testing", "edge"] as const;
  */
 const MODES = ["alongside", "free_space", "reinstall", "boot_update"] as const;
 
+/** Apple's model identifier and chip name. */
+export const MODEL = String.raw`(Mac|MacBookAir|MacBookPro|Macmini|iMac)\d{1,2},\d{1,2}`;
+export const CHIP = String.raw`(M[1-9]( Pro| Max| Ultra)?|A\d{2} Pro)`;
+
 interface System {
   distro: string;
   desktop: string;
@@ -176,8 +180,8 @@ function system(raw: Record<string, unknown>): System & { schema: 1; report_id: 
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
     distro,
     desktop: oneOf(raw, "desktop", DESKTOPS[distro]!),
-    model: text(raw, "model", /^(Mac|MacBookAir|MacBookPro|Macmini|iMac)\d{1,2},\d{1,2}$/),
-    chip: text(raw, "chip", /^(M[1-9]( Pro| Max| Ultra)?|A\d{2} Pro)$/),
+    model: text(raw, "model", new RegExp(`^${MODEL}$`)),
+    chip: text(raw, "chip", new RegExp(`^${CHIP}$`)),
   };
 }
 
