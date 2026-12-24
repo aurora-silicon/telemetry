@@ -26,7 +26,7 @@ There are three reports:
 | `installer`, `release` | `0.2.0`, `1797819938` | Which installer and which published release. The same for everyone who installs that release |
 | `macos` | `27.2` | Version only, no build number |
 | `disk_gb` | `200` | Space you gave Linux, rounded to 10 GB |
-| `seconds`, `phase_seconds` | `540` | How long it took, rounded to 10 seconds |
+| `seconds`, `phase_seconds` | `540` | How long it took, rounded to 10 seconds. If you continued an installation after a restart or a failure, the total includes the pause and the time for each step is left out |
 | **First boot and error** | | |
 | `stage1`, `stage2`, `uboot` | `1.0.0b23`, `2026.07-20261220` | Finds Macs with out-of-date boot software. A private build only says `custom` |
 | `stub_firmware`, `system_firmware` | `27.2` | Apple firmware versions Linux started with |
@@ -48,6 +48,10 @@ Serial number, ECID, UDID, MAC addresses, host name, user name, disk or volume n
 - **No IP addresses.** Your connection passes through Cloudflare, which sees your IP address as it does for any website. Our code uses it only in memory, as a salted hash that changes daily, to limit abuse. We do not log or store it.
 
 Because we keep no reports, we cannot look up, export or delete one person's report.
+
+## What stays on your Mac
+
+If you turned sharing on, or haven't decided yet, the installer saves the report's values in its own folder in your macOS account while the installation runs. An installation that continues after a restart can then still send one report, if you agree. The installer deletes the values when it sends the report, when it asks you at the end, or the next time you open it and no installation is waiting to continue. If you choose **Share** after a failure and the installation can still continue, it keeps them until the installation ends.
 
 ## What is public
 

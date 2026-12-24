@@ -129,6 +129,13 @@ describe("install report validation", () => {
     }
   });
 
+  it("accepts a continued installation, whose step times aren't known", async () => {
+    const continued = { ...base, phase_seconds: {} };
+    expect(validateReport(continued)).toEqual(continued);
+    const response = await post(continued);
+    expect(response.status).toBeLessThan(300);
+  });
+
   it("takes encryption with every mode but a boot loader update", () => {
     const { encrypted: _, ...rest } = base;
     const update = { ...rest, mode: "boot_update" };
