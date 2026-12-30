@@ -51,6 +51,111 @@ export const SETUP_STEPS = [
 ] as const;
 type SetupStep = (typeof SETUP_STEPS)[number];
 
+/** Sources that `upgrade.sh` can upgrade to Aurora Linux. */
+export const UPGRADE_SOURCES = [
+  "asahi-fedora",
+  "asahi-alarm",
+  "asahi-omarchy",
+  "asahi-debian",
+  "asahi-ubuntu",
+  "asahi-nixos",
+  "gravity-fedora",
+  "gravity-alarm",
+  "gravity-debian",
+  "aurora-fedora",
+  "aurora-alarm",
+  "aurora-omarchy",
+  "aurora-debian",
+  "aurora-ubuntu",
+  "aurora-nixos",
+  "unknown",
+] as const;
+type UpgradeSource = (typeof UPGRADE_SOURCES)[number];
+
+/** Target Aurora distributions that `upgrade.sh` upgrades into. */
+export const UPGRADE_TARGETS = [
+  "fedora",
+  "arch",
+  "omarchy",
+  "debian",
+  "ubuntu",
+  "nixos",
+  "unknown",
+] as const;
+type UpgradeTarget = (typeof UPGRADE_TARGETS)[number];
+
+/**
+ * Why `upgrade.sh` stopped. Closed list only: a word added to `upgrade.sh`
+ * has to be accepted here first.
+ */
+export const UPGRADE_REASONS = [
+  "not_apple_silicon",
+  "unsupported_distro",
+  "unsupported_version",
+  "missing_tool",
+  "custom_boot_pin",
+  "package_manager_locked",
+  "esp_not_mounted",
+  "disk_space",
+  "repo_unreachable",
+  "stage2_missing",
+  "grub_missing",
+  "key_download",
+  "key_mismatch",
+  "repo_config",
+  "package_upgrade",
+  "nixos_config",
+  "nixos_rebuild",
+  "initramfs",
+  "kernel_missing",
+  "boot_loader",
+  "stage2_update",
+  "stage2_verify",
+  "interrupted",
+  "other",
+] as const;
+type UpgradeReason = (typeof UPGRADE_REASONS)[number];
+
+/** Policy transition modes for `aurora-stub upgrade-stub`. */
+export const STUB_POLICY_MODES = [
+  "full_main_and_recovery",
+  "one_trip",
+  "two_trip",
+] as const;
+type StubPolicyMode = (typeof STUB_POLICY_MODES)[number];
+
+/**
+ * Why `aurora-stub upgrade-stub` stopped. Closed list only: a word added to
+ * `aurora-stub` has to be accepted here first.
+ */
+export const STUB_UPGRADE_REASONS = [
+  "not_root",
+  "stub_discovery",
+  "unqualified",
+  "sysfw_too_old",
+  "already_in_progress",
+  "power_check",
+  "space_short",
+  "stage1_source",
+  "owner_missing",
+  "fallback_missing",
+  "ipsw_media",
+  "backup_failed",
+  "grow_failed",
+  "staging_failed",
+  "tss_failed",
+  "policy_retire",
+  "policy_commit",
+  "policy_ambiguous",
+  "verify_failed",
+  "finalize_failed",
+  "apfs_error",
+  "io_error",
+  "interrupted",
+  "other",
+] as const;
+type StubUpgradeReason = (typeof STUB_UPGRADE_REASONS)[number];
+
 const DESKTOPS: Record<string, readonly string[]> = {
   fedora: ["kde", "gnome", "minimal"],
   arch: ["kde", "gnome", "minimal"],
@@ -128,7 +233,37 @@ export interface ErrorReport extends System, BootVersions {
   channel?: (typeof CHANNELS)[number];
 }
 
-export type Report = InstallReport | FirstBootReport | ErrorReport;
+export interface UpgradeReport {
+  type: "upgrade";
+  schema: 1;
+  report_id: string;
+  source: UpgradeSource;
+  source_version: string;
+  target: UpgradeTarget;
+  model: string;
+  boot_firmware_before: string;
+  result: "finished" | "failed";
+  reason?: UpgradeReason;
+}
+
+export interface StubUpgradeReport {
+  type: "stub_upgrade";
+  schema: 1;
+  report_id: string;
+  model: string;
+  boot_firmware_before: string;
+  target: string;
+  policy_mode: StubPolicyMode;
+  result: "finished" | "failed";
+  reason?: StubUpgradeReason;
+}
+
+export type Report =
+  | InstallReport
+  | FirstBootReport
+  | ErrorReport
+  | UpgradeReport
+  | StubUpgradeReport;
 
 function bad(field: string): never {
   // The field name only: a rejected value is never echoed.
@@ -163,21 +298,27 @@ function flag(raw: Record<string, unknown>, field: string): boolean {
   return typeof value === "boolean" ? value : bad(field);
 }
 
-function onlyFields(raw: Record<string, unknown>, names: string): void {
-  const allowed = new Set(`type schema report_id distro desktop model chip ${names}`.split(" "));
+function onlyKeys(raw: Record<string, unknown>, names: string): void {
+  const allowed = new Set(names.split(" "));
   if (Object.keys(raw).some((key) => !allowed.has(key))) {
     throw new HttpError(400, "unknown_fields", "The report has a field this service does not accept");
   }
 }
+
+function onlyFields(raw: Record<string, unknown>, names: string): void {
+  onlyKeys(raw, `type schema report_id distro desktop model chip ${names}`);
+}
+
+const REPORT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UPGRADE_MODEL = new RegExp(`^(${MODEL}|[jk]\\d{3}[a-z]{0,2}|unknown)$`);
+const UPGRADE_SOURCE_VERSION = /^(\d{1,2}(\.\d{1,2})?|rolling|bookworm|trixie|forky|duke|sid|unknown)$/;
 
 function system(raw: Record<string, unknown>): System & { schema: 1; report_id: string } {
   if (raw["schema"] !== 1) bad("schema");
   const distro = oneOf(raw, "distro", Object.keys(DESKTOPS));
   return {
     schema: 1,
-    report_id: text(
-      raw, "report_id",
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/),
+    report_id: text(raw, "report_id", REPORT_ID),
     distro,
     desktop: oneOf(raw, "desktop", DESKTOPS[distro]!),
     model: text(raw, "model", new RegExp(`^${MODEL}$`)),
@@ -284,6 +425,51 @@ function errorReport(raw: Record<string, unknown>): ErrorReport {
   };
 }
 
+function upgradeReport(raw: Record<string, unknown>): UpgradeReport {
+  onlyKeys(
+    raw,
+    "type schema report_id source source_version target model boot_firmware_before result reason",
+  );
+  if (raw["schema"] !== 1) bad("schema");
+  const result = oneOf(raw, "result", ["finished", "failed"]);
+  if (result === "finished" && raw["reason"] !== undefined) bad("reason");
+  if (result === "failed" && raw["reason"] === undefined) bad("reason");
+  return {
+    type: "upgrade",
+    schema: 1,
+    report_id: text(raw, "report_id", REPORT_ID),
+    source: oneOf(raw, "source", UPGRADE_SOURCES),
+    source_version: text(raw, "source_version", UPGRADE_SOURCE_VERSION),
+    target: oneOf(raw, "target", UPGRADE_TARGETS),
+    model: text(raw, "model", UPGRADE_MODEL),
+    boot_firmware_before: text(raw, "boot_firmware_before", APPLE),
+    result,
+    ...(result === "failed" ? { reason: oneOf(raw, "reason", UPGRADE_REASONS) } : {}),
+  };
+}
+
+function stubUpgradeReport(raw: Record<string, unknown>): StubUpgradeReport {
+  onlyKeys(
+    raw,
+    "type schema report_id model boot_firmware_before target policy_mode result reason",
+  );
+  if (raw["schema"] !== 1) bad("schema");
+  const result = oneOf(raw, "result", ["finished", "failed"]);
+  if (result === "finished" && raw["reason"] !== undefined) bad("reason");
+  if (result === "failed" && raw["reason"] === undefined) bad("reason");
+  return {
+    type: "stub_upgrade",
+    schema: 1,
+    report_id: text(raw, "report_id", REPORT_ID),
+    model: text(raw, "model", UPGRADE_MODEL),
+    boot_firmware_before: text(raw, "boot_firmware_before", APPLE),
+    target: text(raw, "target", APPLE),
+    policy_mode: oneOf(raw, "policy_mode", STUB_POLICY_MODES),
+    result,
+    ...(result === "failed" ? { reason: oneOf(raw, "reason", STUB_UPGRADE_REASONS) } : {}),
+  };
+}
+
 /** Every field is an allowlist or a tight pattern; anything else is refused whole. */
 export function validateReport(raw: unknown): Report {
   if (!isObject(raw)) bad("report");
@@ -291,6 +477,8 @@ export function validateReport(raw: unknown): Report {
     case "install": return installReport(raw);
     case "firstboot": return firstBootReport(raw);
     case "error": return errorReport(raw);
+    case "upgrade": return upgradeReport(raw);
+    case "stub_upgrade": return stubUpgradeReport(raw);
     default: return bad("type");
   }
 }
@@ -310,6 +498,31 @@ export function countersFor(report: Report, now: Date): Array<[string, string, s
     return monthly("error", {
       step: report.step, system: systemKey(report), channel: report.channel, stage2: report.stage2,
     });
+  }
+  if (report.type === "upgrade") {
+    return [
+      [day, "upgrade.result", report.result],
+      ...monthly(`upgrade.${report.result}`, {
+        source: report.source,
+        source_version: `${report.source}|${report.source_version}`,
+        target: report.target,
+        model: report.model,
+        boot_firmware_before: report.boot_firmware_before,
+        reason: report.reason,
+      }),
+    ];
+  }
+  if (report.type === "stub_upgrade") {
+    return [
+      [day, "stub_upgrade.result", report.result],
+      ...monthly(`stub_upgrade.${report.result}`, {
+        model: report.model,
+        boot_firmware_before: report.boot_firmware_before,
+        target: report.target,
+        policy_mode: report.policy_mode,
+        reason: report.reason,
+      }),
+    ];
   }
   if (report.type === "firstboot") {
     const { stage1, stage2, uboot } = report;
@@ -419,6 +632,24 @@ export interface PublicStats {
     by_system_firmware: PublicCount[];
     setup_errors: PublicCount[];
   };
+  upgrades: {
+    finished: number;
+    failed: number;
+    success_rate: number | null;
+    by_source: PublicCount[];
+    by_target: PublicCount[];
+    by_model: PublicCount[];
+    by_boot_firmware_before: PublicCount[];
+  };
+  stub_upgrades: {
+    finished: number;
+    failed: number;
+    success_rate: number | null;
+    by_model: PublicCount[];
+    by_boot_firmware_before: PublicCount[];
+    by_target: PublicCount[];
+    by_policy_mode: PublicCount[];
+  };
 }
 
 /** Largest first, with every group under the minimum merged into "other". */
@@ -452,6 +683,10 @@ const PUBLIC_DIMS = [
   ...["result", "stage1", "stage2", "uboot", "boot_set", "stub_firmware", "system_firmware", "seconds",
     "failed_units"].map((d) => `boot.${d}`),
   "error.step",
+  "upgrade.result",
+  ...["source", "target", "model", "boot_firmware_before"].map((d) => `upgrade.finished.${d}`),
+  "stub_upgrade.result",
+  ...["model", "boot_firmware_before", "target", "policy_mode"].map((d) => `stub_upgrade.finished.${d}`),
 ];
 
 const total = (counts: Map<string, number>) => [...counts.values()].reduce((sum, n) => sum + n, 0);
@@ -467,6 +702,13 @@ const LIVE_DIMS = [
   "completed.installer", "failed.installer", "completed.release", "failed.release",
   "boot.system", "boot.channel", "boot.failed_units", "boot.setup_failure",
   "error.system", "error.channel", "error.stage2",
+  "upgrade.finished.source_version",
+  ...["source", "source_version", "target", "model", "boot_firmware_before", "reason"].map(
+    (d) => `upgrade.failed.${d}`,
+  ),
+  ...["model", "boot_firmware_before", "target", "policy_mode", "reason"].map(
+    (d) => `stub_upgrade.failed.${d}`,
+  ),
 ];
 
 /** Counts added up under a new key. */
@@ -547,6 +789,10 @@ function summarize(totals: CountRow[], daily: CountRow[], now: Date, minimum = P
   const systems = dim("completed.system");
   const results = dim("boot.result");
   const boots = total(results);
+  const upgradesFinished = dim("upgrade.result").get("finished") ?? 0;
+  const upgradesFailed = dim("upgrade.result").get("failed") ?? 0;
+  const stubUpgradesFinished = dim("stub_upgrade.result").get("finished") ?? 0;
+  const stubUpgradesFailed = dim("stub_upgrade.result").get("failed") ?? 0;
   return {
     ok: true,
     generated_at: now.toISOString(),
@@ -579,6 +825,24 @@ function summarize(totals: CountRow[], daily: CountRow[], now: Date, minimum = P
       by_system_firmware: groups(dim("boot.system_firmware")),
       setup_errors: groups(dim("error.step")),
     },
+    upgrades: {
+      finished: upgradesFinished,
+      failed: upgradesFailed,
+      success_rate: rate(upgradesFinished, upgradesFinished + upgradesFailed),
+      by_source: groups(dim("upgrade.finished.source")),
+      by_target: groups(dim("upgrade.finished.target")),
+      by_model: groups(dim("upgrade.finished.model")),
+      by_boot_firmware_before: groups(dim("upgrade.finished.boot_firmware_before")),
+    },
+    stub_upgrades: {
+      finished: stubUpgradesFinished,
+      failed: stubUpgradesFailed,
+      success_rate: rate(stubUpgradesFinished, stubUpgradesFinished + stubUpgradesFailed),
+      by_model: groups(dim("stub_upgrade.finished.model")),
+      by_boot_firmware_before: groups(dim("stub_upgrade.finished.boot_firmware_before")),
+      by_target: groups(dim("stub_upgrade.finished.target")),
+      by_policy_mode: groups(dim("stub_upgrade.finished.policy_mode")),
+    },
   };
 }
 
@@ -589,7 +853,7 @@ function summarize(totals: CountRow[], daily: CountRow[], now: Date, minimum = P
  */
 export async function publishStats(env: Env, now = new Date()): Promise<void> {
   if (!env.REPORTS_DB) return;
-  const { first_boot, ...installs } = await computePublicStats(env, now);
+  const { first_boot, upgrades, stub_upgrades, ...installs } = await computePublicStats(env, now);
   const upsert = env.REPORTS_DB.prepare(
     "INSERT INTO report_public (section, reports, published_at, body) VALUES (?1, ?2, ?3, ?4) " +
       "ON CONFLICT (section) DO UPDATE SET reports = excluded.reports, " +
@@ -599,6 +863,8 @@ export async function publishStats(env: Env, now = new Date()): Promise<void> {
   const sections: Array<[string, number, object]> = [
     ["installs", installs.installs + installs.failed, installs],
     ["first_boot", first_boot.reports, first_boot],
+    ["upgrades", upgrades.finished + upgrades.failed, upgrades],
+    ["stub_upgrades", stub_upgrades.finished + stub_upgrades.failed, stub_upgrades],
   ];
   const ready = sections
     .filter(([, reports]) => reports >= MIN_PUBLIC_GROUP)
@@ -614,5 +880,11 @@ export async function publishedStats(env: Env, now = new Date()): Promise<Public
   const body = (section: string) =>
     JSON.parse(results.find((row) => row.section === section)?.body ?? "{}") as object;
   const empty = summarize([], [], now);
-  return { ...empty, ...body("installs"), first_boot: { ...empty.first_boot, ...body("first_boot") } };
+  return {
+    ...empty,
+    ...body("installs"),
+    first_boot: { ...empty.first_boot, ...body("first_boot") },
+    upgrades: { ...empty.upgrades, ...body("upgrades") },
+    stub_upgrades: { ...empty.stub_upgrades, ...body("stub_upgrades") },
+  };
 }

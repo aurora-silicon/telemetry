@@ -13,6 +13,13 @@ import {
   publishStats,
   recordReport,
   type Report,
+  STUB_POLICY_MODES,
+  STUB_UPGRADE_REASONS,
+  type StubUpgradeReport,
+  UPGRADE_REASONS,
+  UPGRADE_SOURCES,
+  UPGRADE_TARGETS,
+  type UpgradeReport,
   validateReport,
 } from "../src/reports.js";
 import worker, { handleRequest } from "../src/index.js";
@@ -92,6 +99,27 @@ const boot: FirstBootReport = {
 const { result: _r, encrypted: _e, seconds: _s, failed_units: _u, setup_failures: _f, ...common } = boot;
 const error: ErrorReport = {
   ...common, type: "error", report_id: "9f0a1f6e-98d4-4c43-9f0a-0c5c0b6f7a11", step: "disk",
+};
+const upgrade: UpgradeReport = {
+  type: "upgrade",
+  schema: 1,
+  report_id: "af0a1f6e-98d4-4c43-9f0a-0c5c0b6f7a11",
+  source: "asahi-fedora",
+  source_version: "45",
+  target: "fedora",
+  model: "MacBookPro18,3",
+  boot_firmware_before: "13.5",
+  result: "finished",
+};
+const stubUpgrade: StubUpgradeReport = {
+  type: "stub_upgrade",
+  schema: 1,
+  report_id: "bf0a1f6e-98d4-4c43-9f0a-0c5c0b6f7a11",
+  model: "Mac14,2",
+  boot_firmware_before: "13.5",
+  target: "27.2",
+  policy_mode: "full_main_and_recovery",
+  result: "finished",
 };
 const uuid = () => crypto.randomUUID();
 
@@ -419,5 +447,159 @@ describe("public install summary", () => {
 
     await recordReport({ ...base, report_id: uuid(), seconds: 300 }, env, day2);
     expect((await computePublicStats(env, day2)).median_minutes).toBe(5);
+  });
+});
+
+describe("upgrade and stub_upgrade reports", () => {
+  it("accepts all valid upgrade sources, targets, versions, models and failure reasons", () => {
+    expect(validateReport(upgrade)).toEqual(upgrade);
+    for (const source of UPGRADE_SOURCES) {
+      expect(validateReport({ ...upgrade, source }).type).toBe("upgrade");
+    }
+    for (const target of UPGRADE_TARGETS) {
+      expect(validateReport({ ...upgrade, target }).type).toBe("upgrade");
+    }
+    for (const source_version of ["44", "45", "rolling", "12", "13", "trixie", "sid", "24.04", "25.11", "unknown"]) {
+      expect(validateReport({ ...upgrade, source_version }).type).toBe("upgrade");
+    }
+    for (const model of ["Mac16,7", "MacBookPro18,3", "j413", "j616s", "k114s", "unknown"]) {
+      expect(validateReport({ ...upgrade, model }).type).toBe("upgrade");
+    }
+    for (const reason of UPGRADE_REASONS) {
+      expect(validateReport({ ...upgrade, result: "failed", reason })).toEqual({
+        ...upgrade, result: "failed", reason,
+      });
+    }
+  });
+
+  it("accepts all valid stub_upgrade policy modes and failure reasons", () => {
+    expect(validateReport(stubUpgrade)).toEqual(stubUpgrade);
+    for (const policy_mode of STUB_POLICY_MODES) {
+      expect(validateReport({ ...stubUpgrade, policy_mode }).type).toBe("stub_upgrade");
+    }
+    for (const reason of STUB_UPGRADE_REASONS) {
+      expect(validateReport({ ...stubUpgrade, result: "failed", reason })).toEqual({
+        ...stubUpgrade, result: "failed", reason,
+      });
+    }
+  });
+
+  it.each([
+    ["unknown source", { source: "my-custom-linux" }],
+    ["unknown target", { target: "gentoo" }],
+    ["free text source_version", { source_version: "45 (Sam's Build)" }],
+    ["path in source_version", { source_version: "/etc/os-release" }],
+    ["free text model", { model: "Sam's MacBook" }],
+    ["serial in extra field", { serial: "C02XXXXXXXXX" }],
+    ["hostname in extra field", { hostname: "sams-mac" }],
+    ["logs in extra field", { log: "dnf failed at /tmp/x" }],
+    ["build ID in boot_firmware_before", { boot_firmware_before: "13.5 (22G74)" }],
+    ["unknown result", { result: "completed" }],
+    ["reason on finished", { reason: "package_upgrade" }],
+    ["missing reason on failed", { result: "failed" }],
+    ["unknown reason on failed", { result: "failed", reason: "dnf_error_on_sam" }],
+    ["path in reason", { result: "failed", reason: "/boot/efi full" }],
+    ["non-v4 report_id", { report_id: "00000000-0000-1000-8000-000000000000" }],
+  ])("refuses upgrade with %s", (_name, change) => {
+    expect(() => validateReport({ ...upgrade, ...change })).toThrow();
+  });
+
+  it.each([
+    ["free text model", { model: "Sam's Mac" }],
+    ["build ID in target", { target: "27.2 (26B123)" }],
+    ["unknown policy_mode", { policy_mode: "custom" }],
+    ["unknown result", { result: "completed" }],
+    ["reason on finished", { reason: "space_short" }],
+    ["missing reason on failed", { result: "failed" }],
+    ["unknown reason on failed", { result: "failed", reason: "my_custom_reason" }],
+    ["extra path field", { path: "/dev/nvme0n1p4" }],
+  ])("refuses stub_upgrade with %s", (_name, change) => {
+    expect(() => validateReport({ ...stubUpgrade, ...change })).toThrow();
+  });
+
+  it("never counts upgrades or stub_upgrades as installs, deduplicates by report_id, and hides reasons from public", async () => {
+    expect((await post(upgrade)).status).toBe(201);
+    expect((await post(upgrade)).status).toBe(200); // duplicate
+    expect((await post(stubUpgrade)).status).toBe(201);
+    expect((await post(stubUpgrade)).status).toBe(200); // duplicate
+    for (let i = 0; i < 5; i += 1) {
+      expect((await post({ ...upgrade, report_id: uuid(), result: "failed", reason: "package_upgrade" })).status).toBe(201);
+      expect((await post({ ...stubUpgrade, report_id: uuid(), result: "failed", reason: "space_short" })).status).toBe(201);
+    }
+
+    const live = await computeLiveStats(env);
+    expect(live.installs).toBe(0);
+    expect(live.failed).toBe(0);
+    expect(live.upgrades).toMatchObject({
+      finished: 1,
+      failed: 5,
+      by_source: [{ value: "asahi-fedora", count: 1 }],
+      by_target: [{ value: "fedora", count: 1 }],
+      by_model: [{ value: "MacBookPro18,3", count: 1 }],
+      by_boot_firmware_before: [{ value: "13.5", count: 1 }],
+    });
+    expect(live.details["upgrade.finished.source_version"]).toEqual([{ value: "asahi-fedora|45", count: 1 }]);
+    expect(live.details["upgrade.failed.reason"]).toEqual([{ value: "package_upgrade", count: 5 }]);
+    expect(live.stub_upgrades).toMatchObject({
+      finished: 1,
+      failed: 5,
+      by_model: [{ value: "Mac14,2", count: 1 }],
+      by_boot_firmware_before: [{ value: "13.5", count: 1 }],
+      by_target: [{ value: "27.2", count: 1 }],
+      by_policy_mode: [{ value: "full_main_and_recovery", count: 1 }],
+    });
+    expect(live.details["stub_upgrade.failed.reason"]).toEqual([{ value: "space_short", count: 5 }]);
+
+    const pub = await computePublicStats(env);
+    expect(pub.installs).toBe(0);
+    expect(pub.failed).toBe(0);
+    expect(pub.upgrades.finished).toBe(1);
+    expect(pub.upgrades.failed).toBe(5);
+    expect(pub.stub_upgrades.finished).toBe(1);
+    expect(pub.stub_upgrades.failed).toBe(5);
+    expect(JSON.stringify(pub)).not.toContain("package_upgrade");
+    expect(JSON.stringify(pub)).not.toContain("space_short");
+
+    // Publishing holds each section independently until MIN_PUBLIC_GROUP (5) reports arrive.
+    await publishStats(env, new Date("2026-12-31T03:17:00Z"));
+    const pubRes = await handleRequest(new Request("https://telemetry.aurorasilicon.org/v1/public/stats"), env);
+    const pubJson = (await pubRes.json()) as {
+      install_reports: { installs: number; upgrades: { finished: number; failed: number }; stub_upgrades: { finished: number; failed: number } };
+    };
+    expect(pubJson.install_reports.installs).toBe(0);
+    expect(pubJson.install_reports.upgrades).toMatchObject({ finished: 1, failed: 5 });
+    expect(pubJson.install_reports.stub_upgrades).toMatchObject({ finished: 1, failed: 5 });
+  });
+
+  it("holds upgrades and stub_upgrades back from public stats until 5 reports arrive", async () => {
+    for (let i = 0; i < 4; i += 1) {
+      await recordReport({ ...upgrade, report_id: uuid() }, env);
+      await recordReport({ ...stubUpgrade, report_id: uuid() }, env);
+    }
+    await publishStats(env, new Date("2026-12-31T03:17:00Z"));
+    const before = (await (await handleRequest(new Request("https://telemetry.aurorasilicon.org/v1/public/stats"), env)).json()) as {
+      install_reports: { upgrades: { finished: number }; stub_upgrades: { finished: number } };
+    };
+    expect(before.install_reports.upgrades.finished).toBe(0);
+    expect(before.install_reports.stub_upgrades.finished).toBe(0);
+
+    await recordReport({ ...upgrade, report_id: uuid() }, env);
+    await recordReport({ ...stubUpgrade, report_id: uuid() }, env);
+    await publishStats(env, new Date("2027-01-01T03:17:00Z"));
+    const after = (await (await handleRequest(new Request("https://telemetry.aurorasilicon.org/v1/public/stats"), env)).json()) as {
+      install_reports: { upgrades: { finished: number }; stub_upgrades: { finished: number } };
+    };
+    expect(after.install_reports.upgrades.finished).toBe(5);
+    expect(after.install_reports.stub_upgrades.finished).toBe(5);
+  });
+
+  it("shows dedicated upgrade and stub upgrade lines on the admin page", async () => {
+    const res = await handleRequest(new Request("https://telemetry.aurorasilicon.org/admin"), env);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('"Upgrades"');
+    expect(html).toContain('"Stub upgrades"');
+    expect(html).toContain('"Upgrades failed: reason"');
+    expect(html).toContain('"Stub upgrades failed: reason"');
   });
 });

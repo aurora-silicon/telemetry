@@ -830,15 +830,39 @@ export const ADMIN_HTML = `<!doctype html>
         ["Setup errors: step", (d) => d.first_boot.setup_errors],
         ["Setup errors: system", (d) => d.details["error.system"]],
         ["Setup errors: Stage 2", (d) => d.details["error.stage2"]],
+        ["Upgrades: source", (d) => d.upgrades && d.upgrades.by_source],
+        ["Upgrades: source and version", (d) => d.details["upgrade.finished.source_version"]],
+        ["Upgrades: target", (d) => d.upgrades && d.upgrades.by_target],
+        ["Upgrades: Mac model", (d) => d.upgrades && d.upgrades.by_model],
+        ["Upgrades: boot firmware before", (d) => d.upgrades && d.upgrades.by_boot_firmware_before],
+        ["Upgrades failed: reason", (d) => d.details["upgrade.failed.reason"]],
+        ["Upgrades failed: source", (d) => d.details["upgrade.failed.source"]],
+        ["Upgrades failed: source and version", (d) => d.details["upgrade.failed.source_version"]],
+        ["Upgrades failed: target", (d) => d.details["upgrade.failed.target"]],
+        ["Upgrades failed: Mac model", (d) => d.details["upgrade.failed.model"]],
+        ["Upgrades failed: boot firmware before", (d) => d.details["upgrade.failed.boot_firmware_before"]],
+        ["Stub upgrades: Mac model", (d) => d.stub_upgrades && d.stub_upgrades.by_model],
+        ["Stub upgrades: boot firmware before", (d) => d.stub_upgrades && d.stub_upgrades.by_boot_firmware_before],
+        ["Stub upgrades: target firmware", (d) => d.stub_upgrades && d.stub_upgrades.by_target],
+        ["Stub upgrades: policy mode", (d) => d.stub_upgrades && d.stub_upgrades.by_policy_mode],
+        ["Stub upgrades failed: reason", (d) => d.details["stub_upgrade.failed.reason"]],
+        ["Stub upgrades failed: Mac model", (d) => d.details["stub_upgrade.failed.model"]],
+        ["Stub upgrades failed: boot firmware before", (d) => d.details["stub_upgrade.failed.boot_firmware_before"]],
+        ["Stub upgrades failed: target firmware", (d) => d.details["stub_upgrade.failed.target"]],
+        ["Stub upgrades failed: policy mode", (d) => d.details["stub_upgrade.failed.policy_mode"]],
       ];
       const percent = (rate) => (rate === null ? "—" : (rate * 100).toFixed(1) + "%");
 
       function renderLive(d) {
+        const up = d.upgrades || { finished: 0, failed: 0, success_rate: null };
+        const stubUp = d.stub_upgrades || { finished: 0, failed: 0, success_rate: null };
         const kpis = [
           ["Installs", d.installs, d.since ? "since " + d.since : "none yet"],
           ["Failed", d.failed, percent(d.success_rate) + " finished"],
           ["Median install", d.median_minutes === null ? "—" : d.median_minutes + " min", "before the restart"],
           ["First starts", d.first_boot.reports, percent(d.first_boot.reached_rate) + " reached a sign-in"],
+          ["Upgrades", up.finished, up.failed + " failed · " + percent(up.success_rate) + " finished"],
+          ["Stub upgrades", stubUp.finished, stubUp.failed + " failed · " + percent(stubUp.success_rate) + " finished"],
         ];
         clearNode($("live-kpis"));
         for (const [label, value, sub] of kpis) {
