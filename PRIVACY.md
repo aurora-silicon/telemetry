@@ -1,6 +1,6 @@
 # Install statistics and privacy
 
-Aurora can send short anonymous reports about installing it and starting it for the first time. **It is off unless you turn it on.** The installer shows you the report first. If you don't use its switch, it asks once when the installation finishes or fails; closing that question means no. If the installer didn't ask, Linux asks once after your first sign-in. This page covers those reports. Other opt-in uploads (`gpubench`, `aurora-diag`) are described in the [README](README.md).
+Aurora can send short anonymous reports about installing it, starting it for the first time, or upgrading to it. **It is off unless you turn it on.** The installer shows you the report first. If you don't use its switch, it asks once when the installation finishes or fails; closing that question means no. If the installer didn't ask, Linux asks once after your first sign-in. `upgrade.sh` and `aurora-stub upgrade-stub` ask once in the terminal before they start and can show you the report first; pressing Enter means no, and without a terminal nothing is sent unless you pass `--share-stats`. This page covers those reports. Other opt-in uploads (`gpubench`, `aurora-diag`) are described in the [README](README.md).
 
 There are five reports:
 
@@ -66,7 +66,7 @@ Because we keep no reports, we cannot look up, export or delete one person's rep
 
 If you turned sharing on, or haven't decided yet, the installer saves the report's values in its own folder in your macOS account while the installation runs. An installation that continues after a restart can then still send one report, if you agree. The installer deletes the values when it sends the report, when it asks you at the end, or the next time you open it and no installation is waiting to continue. If you choose **Share** after a failure and the installation can still continue, it keeps them until the installation ends.
 
-`upgrade.sh` keeps your choice, the random report ID and whether the report was sent in `/var/lib/aurora/upgrade-report` so running the script twice asks at most once and sends at most one report. `aurora-stub upgrade-stub` keeps the same state next to its upgrade record under `/var/lib/aurora-stub/`.
+`upgrade.sh` saves your choice, the random report ID, whether the report was sent, and the report's values (source system and version, target distribution, Mac model, and boot firmware version before the upgrade) in `/var/lib/aurora/upgrade-report`, readable only by root. `aurora-stub upgrade-stub` saves your choice, the random report ID, whether the report was sent, and the report's values (Mac model, boot firmware version before the upgrade, target firmware version, and policy mode) in a `.stats` file next to its upgrade record under `/var/lib/aurora-stub/`, readable only by root. Both files stay even if you choose not to share, so running the tool again doesn't ask or send twice. You can delete them.
 
 ## What is public
 
